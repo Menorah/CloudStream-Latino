@@ -1,5 +1,8 @@
 name: Inspect CineHDPlus Archive & Live Site
 on:
+  push:
+    branches: ['arena/**']
+    paths: ['.github/workflows/inspect-cinehdplus.yml']
   workflow_dispatch:
 permissions:
   contents: write
