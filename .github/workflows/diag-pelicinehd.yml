@@ -11,66 +11,103 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe pelicinehd.com HTTP responses & latencies
+      - name: Install playwright-core or use chrome to measure pelicinehd.com
         run: |
-          python3 - <<'PY'
-          import time, urllib.request, urllib.error, ssl, concurrent.futures
+          npm install --no-save playwright@1.49.0 >/dev/null 2>&1 || true
+          CHROME_BIN=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
+          echo "CHROME_BIN=$CHROME_BIN"
+          node - <<'NODE'
+          const { chromium } = require('playwright');
+          (async () => {
+            const chromePath = process.env.CHROME_BIN || undefined;
+            const browser = await chromium.launch({
+              executablePath: chromePath || undefined,
+              headless: true,
+              args: ['--no-sandbox', '--disable-blink-features=AutomationControlled']
+            }).catch(async () => {
+              return chromium.launch({ headless: true, args: ['--no-sandbox'] });
+            });
+            const ctx = await browser.newContext({
+              userAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
+            });
+            const page = await ctx.newPage();
+            const t0 = Date.now();
+            const res = await page.goto('https://pelicinehd.com/peliculas/', { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(e => null);
+            let title = await page.title().catch(() => '');
+            let status = res ? res.status() : -1;
+            const deadline = Date.now() + 18000;
+            while (Date.now() < deadline) {
+              const html = await page.content().catch(() => '');
+              if (html.includes('post-lst') || html.includes('torofilm')) break;
+              await page.waitForTimeout(400);
+            }
+            const tSolved = Date.now() - t0;
+            title = await page.title().catch(() => '');
+            const cookies = await ctx.cookies('https://pelicinehd.com');
+            console.log(`::notice::CF_NAV status=${status} solvedMs=${tSolved} title=${JSON.stringify(title)} cookies=${JSON.stringify(cookies.map(c => c.name))}`);
 
-          ctx = ssl.create_default_context()
-          UA_MOBILE = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-          UA_DESK = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            // Test same-origin fetch() inside the solved browser context for 26 categories (concurrency 6)
+            const paths = [
+              '/peliculas/', '/series/', '/release/2026/',
+              '/category/accion/', '/category/animacion/', '/category/aventura/', '/category/belica/',
+              '/category/ciencia-ficcion/', '/category/comedia/', '/category/crimen/', '/category/documental/',
+              '/category/drama/', '/category/familia/', '/category/fantasia/', '/category/historia/',
+              '/category/kids/', '/category/misterio/', '/category/musica/', '/category/pelicula-de-tv/',
+              '/category/romance/', '/category/suspense/', '/category/terror/', '/category/western/',
+              '/category/action-adventure/', '/category/sci-fi-fantasy/', '/category/war-politics/'
+            ];
+            const fetchStats = await page.evaluate(async (urls) => {
+              const tStart = performance.now();
+              const results = [];
+              let idx = 0;
+              async function worker() {
+                while (idx < urls.length) {
+                  const u = urls[idx++];
+                  const ts = performance.now();
+                  try {
+                    const r = await fetch(u, { credentials: 'same-origin' });
+                    const txt = await r.text();
+                    results.push({ u, status: r.status, ms: Math.round(performance.now() - ts), len: txt.length, ok: txt.includes('post-lst') });
+                  } catch (e) {
+                    results.push({ u, status: -1, ms: Math.round(performance.now() - ts), err: String(e) });
+                  }
+                }
+              }
+              await Promise.all(Array.from({ length: 6 }, worker));
+              return { totalMs: Math.round(performance.now() - tStart), results };
+            }, paths);
+            console.log(`::notice::IN_BROWSER_FETCH_6 totalMs=${fetchStats.totalMs} okCount=${fetchStats.results.filter(r => r.ok).length}/26 statuses=${JSON.stringify(fetchStats.results.reduce((a, r) => { a[r.status]=(a[r.status]||0)+1; return a; }, {}))} slowest=${JSON.stringify(fetchStats.results.sort((a,b)=>b.ms-a.ms).slice(0,5))}`);
 
-          def fetch(path, ua=UA_MOBILE, method="GET"):
-              url = "https://pelicinehd.com" + path
-              req = urllib.request.Request(url, method=method, headers={
-                  "User-Agent": ua,
-                  "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                  "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
-              })
-              t0 = time.monotonic()
-              try:
-                  with urllib.request.urlopen(req, timeout=20, context=ctx) as r:
-                      body = r.read()
-                      dt = (time.monotonic() - t0) * 1000
-                      hdrs = {k.lower(): v for k, v in r.headers.items()}
-                      return r.status, dt, len(body), hdrs, body[:800].decode("utf-8", "replace")
-              except urllib.error.HTTPError as e:
-                  body = e.read()
-                  dt = (time.monotonic() - t0) * 1000
-                  hdrs = {k.lower(): v for k, v in e.headers.items()}
-                  return e.code, dt, len(body), hdrs, body[:800].decode("utf-8", "replace")
-              except Exception as ex:
-                  dt = (time.monotonic() - t0) * 1000
-                  return -1, dt, 0, {}, repr(ex)
+            // Also test home '/' structure
+            const homeRes = await page.evaluate(async () => {
+              const r = await fetch('/', { credentials: 'same-origin' });
+              const txt = await r.text();
+              const doc = new DOMParser().parseFromString(txt, 'text/html');
+              const sections = [...doc.querySelectorAll('main section, section')].map(s => ({
+                cls: s.className,
+                h: s.querySelector('h1,h2,h3,.section-title')?.textContent?.trim(),
+                posts: s.querySelectorAll('.post-lst .post, article.post').length
+              }));
+              return { status: r.status, len: txt.length, sections };
+            });
+            console.log(`::notice::HOME_STRUCTURE ${JSON.stringify(homeRes)}`);
 
-          lines = []
-          for path in ["/", "/peliculas/", "/series/", "/release/2026/", "/category/accion/", "/wp-json/wp/v2/types"]:
-              st, dt, sz, hdrs, head = fetch(path)
-              interesting = {k: hdrs[k] for k in ["server", "cf-ray", "cf-cache-status", "cf-mitigated", "x-cache", "x-litespeed-cache", "content-type"] if k in hdrs}
-              chal = any(m in head.lower() for m in ["just a moment", "un momento", "cf-turnstile", "challenge-platform"])
-              title_snip = head[head.lower().find("<title"):head.lower().find("</title>")+8] if "<title" in head.lower() else head[:120]
-              lines.append(f"PATH {path} -> HTTP {st}, {dt:.0f}ms, {sz}B, chal={chal}, hdrs={interesting}, snip={title_snip!r}")
+            // Also test raw HTTP with cf_clearance cookie from node fetch
+            const cookieHdr = cookies.map(c => `${c.name}=${c.value}`).join('; ');
+            if (cookieHdr) {
+              const httpRes = await fetch('https://pelicinehd.com/series/', {
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+                  'Cookie': cookieHdr,
+                  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+                }
+              }).then(async r => ({ status: r.status, len: (await r.text()).length })).catch(e => ({ err: String(e) }));
+              console.log(`::notice::NODE_HTTP_WITH_COOKIE ${JSON.stringify(httpRes)}`);
+            }
 
-          # Concurrency test of 27 sections
-          paths = [
-              "/peliculas/", "/series/", "/release/2026/",
-              "/category/accion/", "/category/animacion/", "/category/aventura/", "/category/belica/",
-              "/category/ciencia-ficcion/", "/category/comedia/", "/category/crimen/", "/category/documental/",
-              "/category/drama/", "/category/familia/", "/category/fantasia/", "/category/historia/",
-              "/category/kids/", "/category/misterio/", "/category/musica/", "/category/pelicula-de-tv/",
-              "/category/romance/", "/category/suspense/", "/category/terror/", "/category/western/",
-              "/category/action-adventure/", "/category/sci-fi-fantasy/", "/category/war-politics/",
-          ]
-          t_all = time.monotonic()
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-              res4 = list(ex.map(lambda p: (p, fetch(p)), paths))
-          dt_4 = (time.monotonic() - t_all) * 1000
-          codes4 = {}
-          for _, (st, dt, sz, _, _) in res4:
-              codes4[st] = codes4.get(st, 0) + 1
-          slowest4 = sorted([(dt, p, st) for p, (st, dt, _, _, _) in res4], reverse=True)[:5]
-          lines.append(f"BATCH-4 (26 urls): total={dt_4:.0f}ms codes={codes4} slowest={[(round(d), p, s) for d,p,s in slowest4]}")
-
-          for msg in lines:
-              print(f"::notice::{msg}")
-          PY
+            await browser.close();
+          })().catch(e => {
+            console.log(`::notice::PROBE_ERR ${e.stack || e}`);
+            process.exit(0);
+          });
+          NODE
