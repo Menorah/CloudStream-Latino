@@ -73,36 +73,7 @@ class HDFullProvider(
     override val loadLinksTimeoutMs: Long? = 50_000L
 
     override val mainPage = mainPageOf(
-        mainPage("home:movies-new", "Películas Estreno"),
-        mainPage("ajax:episodes:premiere", "Episodios Estreno", horizontalImages = true),
-        mainPage("ajax:episodes:latest", "Últimos Episodios", horizontalImages = true),
-        mainPage("ajax:episodes:updated", "Episodios Actualizados", horizontalImages = true),
-        mainPage("ajax:episodes:anime", "Anime Estreno", horizontalImages = true),
-        mainPage("ajax:episodes:soap", "Novelas Estreno", horizontalImages = true),
-        mainPage("home:movies-updated", "Películas Actualizadas"),
-        mainPage("catalog:/peliculas/date", "Películas"),
-        mainPage("catalog:/peliculas/imdb_rating", "Películas Mejor Valoradas"),
-        mainPage("catalog:/series/date", "Series"),
-        mainPage("catalog:/series/imdb_rating", "Series Mejor Valoradas"),
-        mainPage("home:recommended", "Recomendadas HDFull"),
-        mainPage("home:popular-movies", "Películas Más Vistas"),
-        mainPage("home:popular-shows", "Series Más Vistas"),
-        mainPage("catalog:/tags-tv/anime", "Anime (Series)"),
-        mainPage("catalog:/tags-tv/dorama", "Doramas"),
-        mainPage("catalog:/tags-peliculas/action", "Acción"),
-        mainPage("catalog:/tags-peliculas/animation", "Animación"),
-        mainPage("catalog:/tags-peliculas/adventure", "Aventura"),
-        mainPage("catalog:/tags-peliculas/science-fiction", "Ciencia Ficción"),
-        mainPage("catalog:/tags-peliculas/comedy", "Comedia"),
-        mainPage("catalog:/tags-peliculas/crime", "Crimen"),
-        mainPage("catalog:/tags-peliculas/documentary", "Documental"),
-        mainPage("catalog:/tags-peliculas/drama", "Drama"),
-        mainPage("catalog:/tags-peliculas/fantasy", "Fantasía"),
-        mainPage("catalog:/tags-peliculas/mystery", "Misterio"),
-        mainPage("catalog:/tags-peliculas/romance", "Romance"),
-        mainPage("catalog:/tags-peliculas/thriller", "Suspenso"),
-        mainPage("catalog:/tags-peliculas/horror", "Terror"),
-        mainPage("home:my-shows", "Continuar Viendo"),
+        *HDFullMarkup.MAIN_PAGE_ENTRIES.map { (data, title) -> mainPage(data, title) }.toTypedArray(),
     )
 
     private data class CachedText(val text: String, val storedAtMs: Long)
@@ -111,6 +82,7 @@ class HDFullProvider(
     private val htmlCache = ConcurrentHashMap<String, CachedText>()
     private val nextPageUrlCache = ConcurrentHashMap<String, String>()
     private val reloginMutex = Mutex()
+    private val homeMutex = Mutex()
     private val siteGate = Semaphore(4)
     private val seasonGate = Semaphore(4)
 
@@ -344,7 +316,9 @@ class HDFullProvider(
 
         if (data == "home:recommended" || data == "home:popular-movies" || data == "home:popular-shows") {
             if (page > 1) return newHomePageResponse(request, emptyList(), hasNext = false)
-            val resp = fetchSite("$base/", referer = "$base/")
+            val resp = homeMutex.withLock {
+                fetchSite("$base/", referer = "$base/")
+            }
             val cards = HDFullMarkup.parseHomeSection(Jsoup.parse(resp.text, "$base/"), data, base)
             return newHomePageResponse(request, cards.map { it.toSearchResponse() }, hasNext = false)
         }

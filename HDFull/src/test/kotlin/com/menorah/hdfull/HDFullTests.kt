@@ -50,27 +50,39 @@ class HDFullTests {
     }
 
     @Test
-    fun `parses home sections filtering ggpick sponsor ads`() {
+    fun `parses home sections including main-wrapper-alt and shared popular container without cross-bleeding`() {
         val html = """
             <html><body>
-            <div class="breakaway-wrapper">
+            <div class="main-wrapper-alt recommended-wrapper">
               <div class="container"><div class="span-24">
-                <h3 class="section-title">Recomendadas HDFull</h3>
-                <div class="home-thumb-item">
+                <h3 class="section-title clear">Recomendadas HDFull</h3>
+                <div class="flickr item left home-thumb-item">
                   <a href="https://ggpick.com/redirect?offer=123" target="_blank">
                     <img src="https://hdfullcdn.cc/ads/promo.jpg" alt="Sponsor">
                   </a>
                 </div>
-                <div class="home-thumb-item">
-                  <meta itemprop="name" content="La odisea">
-                  <a href="https://hdfull.org/pelicula/the-odyssey-2026" data-langs="ESP LAT">
-                    <img src="https://hdfullcdn.cc/tthumb/130x190/movie_202dc309.jpg" original-title="La odisea">
+                <div class="flickr left home-thumb-item item" itemscope itemtype="http://schema.org/Movie">
+                  <a href="https://hdfull.org/pelicula/anora" rel="bookmark" itemprop="url">
+                    <meta itemprop="name" content="Anora">
+                    <img class="tooltip" original-title="Anora" alt="" src="./HDFull_files/movie_1483c200.jpg">
                   </a>
                 </div>
-                <div class="home-thumb-item">
-                  <meta itemprop="name" content="Tierra de mafiosos">
-                  <a href="https://hdfull.org/serie/mobland" data-langs="LAT ESPSUB">
-                    <img src="https://hdfullcdn.cc/tthumb/130x190/show_2e59629d.jpg" alt="Tierra de mafiosos">
+              </div></div>
+            </div>
+            <div class="main-wrapper-alt">
+              <div class="container"><div class="span-24">
+                <h3 class="section-title clear">Películas mas vistas</h3>
+                <div class="flickr left home-thumb-item item" itemscope itemtype="http://schema.org/Movie">
+                  <a href="https://hdfull.org/pelicula/street-fighter-2026" rel="bookmark" itemprop="url">
+                    <meta itemprop="name" content="Street Fighter">
+                    <img class="tooltip" original-title="Street Fighter" alt="" src="https://hdfullcdn.cc/tthumb/130x190/movie_sf.jpg">
+                  </a>
+                </div>
+                <h3 class="section-title clear">Series mas vistas</h3>
+                <div class="flickr left home-thumb-item item" itemscope itemtype="http://schema.org/TVSeries">
+                  <meta itemprop="name" content="Percy Jackson y los dioses del Olimpo">
+                  <a href="https://hdfull.org/serie/percy-jackson-and-the-olympians" rel="bookmark" itemprop="url">
+                    <img class="tooltip" original-title="Percy Jackson y los dioses del Olimpo" alt="" src="https://hdfullcdn.cc/tthumb/130x190/show_pj.jpg">
                   </a>
                 </div>
               </div></div>
@@ -79,14 +91,32 @@ class HDFullTests {
         """.trimIndent()
 
         val doc = Jsoup.parse(html, "https://hdfull.org/")
-        val items = HDFullMarkup.parseHomeSection(doc, "home:recommended", "https://hdfull.org")
-        assertEquals(2, items.size)
-        assertEquals("La odisea", items[0].title)
-        assertEquals(HDFullMediaKind.MOVIE, items[0].kind)
-        assertEquals("https://hdfullcdn.cc/tthumb/130x190/movie_202dc309.jpg", items[0].posterUrl)
-        assertEquals("Tierra de mafiosos", items[1].title)
-        assertEquals(HDFullMediaKind.SERIES, items[1].kind)
-        assertEquals(listOf("LAT", "ESPSUB"), items[1].languages)
+        val rec = HDFullMarkup.parseHomeSection(doc, "home:recommended", "https://hdfull.org")
+        assertEquals(1, rec.size)
+        assertEquals("Anora", rec[0].title)
+        assertEquals(HDFullMediaKind.MOVIE, rec[0].kind)
+        assertEquals("https://hdfullcdn.cc/tthumb/130x190/movie_1483c200.jpg", rec[0].posterUrl)
+
+        val popMovies = HDFullMarkup.parseHomeSection(doc, "home:popular-movies", "https://hdfull.org")
+        assertEquals(1, popMovies.size)
+        assertEquals("Street Fighter", popMovies[0].title)
+        assertEquals(HDFullMediaKind.MOVIE, popMovies[0].kind)
+
+        val popShows = HDFullMarkup.parseHomeSection(doc, "home:popular-shows", "https://hdfull.org")
+        assertEquals(1, popShows.size)
+        assertEquals("Percy Jackson y los dioses del Olimpo", popShows[0].title)
+        assertEquals(HDFullMediaKind.SERIES, popShows[0].kind)
+
+        val sectionTitles = HDFullMarkup.MAIN_PAGE_ENTRIES.map { it.second }
+        assertFalse("Episodios Estreno" in sectionTitles)
+        assertFalse("Últimos Episodios" in sectionTitles)
+        assertFalse("Episodios Actualizados" in sectionTitles)
+        assertFalse("Anime Estreno" in sectionTitles)
+        assertFalse("Novelas Estreno" in sectionTitles)
+        assertFalse("Continuar Viendo" in sectionTitles)
+        assertTrue("Recomendadas HDFull" in sectionTitles)
+        assertTrue("Películas Más Vistas" in sectionTitles)
+        assertTrue("Series Más Vistas" in sectionTitles)
     }
 
     @Test

@@ -81,6 +81,33 @@ internal data class HDFullDetailData(
 )
 
 internal object HDFullMarkup {
+    val MAIN_PAGE_ENTRIES: List<Pair<String, String>> = listOf(
+        "home:movies-new" to "Películas Estreno",
+        "home:movies-updated" to "Películas Actualizadas",
+        "catalog:/peliculas/date" to "Películas",
+        "catalog:/peliculas/imdb_rating" to "Películas Mejor Valoradas",
+        "catalog:/series/date" to "Series",
+        "catalog:/series/imdb_rating" to "Series Mejor Valoradas",
+        "home:recommended" to "Recomendadas HDFull",
+        "home:popular-movies" to "Películas Más Vistas",
+        "home:popular-shows" to "Series Más Vistas",
+        "catalog:/tags-tv/anime" to "Anime (Series)",
+        "catalog:/tags-tv/dorama" to "Doramas",
+        "catalog:/tags-peliculas/action" to "Acción",
+        "catalog:/tags-peliculas/animation" to "Animación",
+        "catalog:/tags-peliculas/adventure" to "Aventura",
+        "catalog:/tags-peliculas/science-fiction" to "Ciencia Ficción",
+        "catalog:/tags-peliculas/comedy" to "Comedia",
+        "catalog:/tags-peliculas/crime" to "Crimen",
+        "catalog:/tags-peliculas/documentary" to "Documental",
+        "catalog:/tags-peliculas/drama" to "Drama",
+        "catalog:/tags-peliculas/fantasy" to "Fantasía",
+        "catalog:/tags-peliculas/mystery" to "Misterio",
+        "catalog:/tags-peliculas/romance" to "Romance",
+        "catalog:/tags-peliculas/thriller" to "Suspenso",
+        "catalog:/tags-peliculas/horror" to "Terror",
+    )
+
     private val BG_URL_REGEX = Regex("""url\(\s*['"]?([^)'"\s]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
     private val SID_REGEX = Regex("""var\s+sid\s*=\s*['"](\d+)['"]\s*;?""")
     private val SSID_REGEX = Regex("""var\s+ssid\s*=\s*['"](\d+)['"]\s*;?""")
@@ -346,9 +373,7 @@ internal object HDFullMarkup {
         sectionKey: String,
         baseUrl: String = HDFullAuthHelper.DEFAULT_MAIN_URL,
     ): List<HDFullCatalogCard> {
-        val sections = doc.select("div.breakaway-wrapper")
-        for (sec in sections) {
-            val h3 = sec.selectFirst("h3.section-title") ?: continue
+        for (h3 in doc.select("h3.section-title")) {
             val href = h3.select("a[href]").firstOrNull()?.attr("href").orEmpty().lowercase(Locale.ROOT)
             val text = h3.text().trim().lowercase(Locale.ROOT)
 
@@ -367,10 +392,25 @@ internal object HDFullMarkup {
             }
             if (!matched) continue
 
-            val cards = sec.select("div.home-thumb-item")
-            val out = ArrayList<HDFullCatalogCard>(cards.size)
+            // HDFull places siblings of <h3 class="section-title"> inside the same .span-24 container,
+            // and sometimes multiple sections (e.g. "Películas mas vistas" & "Series mas vistas") share one .span-24!
+            val siblingItems = mutableListOf<Element>()
+            var cur = h3.nextElementSibling()
+            while (cur != null) {
+                if (cur.tagName().equals("h3", ignoreCase = true) || cur.hasClass("section-title")) {
+                    break
+                }
+                if (cur.hasClass("home-thumb-item")) {
+                    siblingItems.add(cur)
+                } else {
+                    siblingItems.addAll(cur.select("div.home-thumb-item"))
+                }
+                cur = cur.nextElementSibling()
+            }
+
+            val out = ArrayList<HDFullCatalogCard>(siblingItems.size)
             val seen = HashSet<String>()
-            for (item in cards) {
+            for (item in siblingItems) {
                 val a = item.selectFirst("a[href]") ?: continue
                 val resolved = resolveUrl(baseUrl, a.attr("href")) ?: continue
                 if (!isSiteUrl(resolved, baseUrl)) continue
