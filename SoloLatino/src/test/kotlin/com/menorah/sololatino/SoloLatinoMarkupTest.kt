@@ -596,9 +596,10 @@ class SoloLatinoMarkupTest {
         )
         assertTrue(SoloLatinoSessionHelper.buildSanctumCsrfHeaders(" ", null).isEmpty())
 
-        // Standard User-Agent header casing
+        // Lowercase user-agent header key matches CloudStream RequestsHelper.DEFAULT_HEADERS
         val hdrs = SoloLatinoSessionHelper.buildBrowserHeaders("CustomUA/1.0")
-        assertEquals("CustomUA/1.0", hdrs["User-Agent"])
+        assertEquals("CustomUA/1.0", hdrs["user-agent"])
+        assertFalse(hdrs.containsKey("User-Agent"))
 
         // 2. Real production PelisSeriesHoy markup (const _t + _qk + _qc + dynamic _ao)
         val prodPshHtml = """
@@ -702,5 +703,33 @@ class SoloLatinoMarkupTest {
         assertEquals(0x7D, shifted[0].toInt() and 0xFF)
         assertEquals(0xC0, shifted[1].toInt() and 0xFF)
         assertEquals(0xFC, shifted[2].toInt() and 0xFF)
+    }
+
+    @Test
+    fun `v5 cf 1005 block check, skystream host reflection safety, and target dispatch priority pass`() {
+        // Cloudflare ASN/IP error code 1005 & 1020 must be recognized as hard access blocks (not WebView-solvable challenges)
+        val cf1005 = "error code: 1005"
+        assertTrue(SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(403, cf1005))
+        assertFalse(SoloLatinoSessionHelper.looksLikeCloudflareChallenge(403, cf1005))
+
+        // SkyStream host detection via reflection must safely return false on plain JVM without SkyStream classes
+        assertFalse(SoloLatinoHostRuntime.isSkyStreamHost())
+        assertNull(SoloLatinoHostRuntime.skyStreamKillerInterceptor())
+        assertNull(SoloLatinoHostRuntime.skyStreamClearance("sololatino.net"))
+        assertNull(SoloLatinoHostRuntime.skyStreamBrowserAgent())
+        assertNull(SoloLatinoHostRuntime.findLiveActivity(null))
+
+        // Target dispatch priority places direct streams & embed69 ahead of heavy pelisserieshoy WebView gate
+        val targets = listOf(
+            "https://player.pelisserieshoy.com/f/tt45368240" to "iframe",
+            "https://embed69.org/f/tt45368240" to "iframe",
+            "https://morencius.com/e/abc123" to "iframe",
+            "https://cdn.example.com/video.mp4" to "mp4",
+        ).sortedBy { (u, tp) -> SoloLatinoMarkup.targetDispatchPriority(u, tp) }
+
+        assertEquals("https://cdn.example.com/video.mp4", targets[0].first)
+        assertEquals("https://embed69.org/f/tt45368240", targets[1].first)
+        assertEquals("https://morencius.com/e/abc123", targets[2].first)
+        assertEquals("https://player.pelisserieshoy.com/f/tt45368240", targets[3].first)
     }
 }

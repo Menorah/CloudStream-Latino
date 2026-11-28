@@ -1299,4 +1299,23 @@ internal object SoloLatinoMarkup {
 
     fun extractGDriveFileId(url: String): String? =
         GDRIVE_FILE_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
+
+    /**
+     * Dispatch priority for resolved player targets inside `loadLinks`:
+     * direct streams & standalone mirrors first, `embed69` next, and heavy WebView/CF-guarded
+     * aggregators (`pelisserieshoy`) last so slow Cloudflare gates never starve fast mirrors.
+     */
+    fun targetDispatchPriority(url: String, type: String? = null): Int {
+        val lower = url.lowercase(Locale.ROOT)
+        val lowerType = type?.lowercase(Locale.ROOT).orEmpty()
+        return when {
+            lowerType == "mp4" || lowerType == "gdrive" ||
+                lower.substringBefore('?').endsWith(".mp4") ||
+                lower.substringBefore('?').endsWith(".m3u8") ||
+                lower.contains("drive.google.com") -> 0
+            lower.contains("embed69.org") -> 1
+            isPelisSeriesHoyUrl(url) -> 3
+            else -> 2
+        }
+    }
 }

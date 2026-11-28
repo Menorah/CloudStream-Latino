@@ -78,12 +78,22 @@ class SoloLatinoProvider(
 
     internal val client = SoloLatinoClient(appContext)
     private val homeMutex = Mutex()
-    private val linkGate = Semaphore(4)
+    private val linkGate = Semaphore(6)
 
     private data class CachedHtml(val url: String, val text: String, val storedAtMs: Long)
     private val htmlCache = ConcurrentHashMap<String, CachedHtml>()
 
-    private suspend fun fetchHtmlCached(url: String, referer: String = "$mainUrl/", useCache: Boolean = true): SoloLatinoHttpResult {
+    internal fun clearCaches() {
+        htmlCache.clear()
+        client.clearAllCooldowns()
+    }
+
+    private suspend fun fetchHtmlCached(
+        url: String,
+        referer: String = "$mainUrl/",
+        useCache: Boolean = true,
+        allowInteractivePrompt: Boolean = false,
+    ): SoloLatinoHttpResult {
         if (useCache) {
             htmlCache[url]?.let { cached ->
                 if (System.currentTimeMillis() - cached.storedAtMs < 60_000L) {
@@ -91,7 +101,12 @@ class SoloLatinoProvider(
                 }
             }
         }
-        val res = client.fetchSite(url, referer = referer, isAjax = false)
+        val res = client.fetchSite(
+            url,
+            referer = referer,
+            isAjax = false,
+            allowInteractivePrompt = allowInteractivePrompt,
+        )
         if (useCache && res.code in 200..299 && res.text.isNotBlank() &&
             !SoloLatinoSessionHelper.looksLikeCloudflareChallenge(res.code, res.text)
         ) {
@@ -102,7 +117,7 @@ class SoloLatinoProvider(
     }
 
     private suspend fun fetchHomeHtml(): SoloLatinoHttpResult = homeMutex.withLock {
-        fetchHtmlCached("$mainUrl/", "$mainUrl/", useCache = true)
+        fetchHtmlCached("$mainUrl/", "$mainUrl/", useCache = true, allowInteractivePrompt = true)
     }
 
     private fun SoloLatinoCatalogCard.toSearchResponse(): SearchResponse = when (kind) {
@@ -227,7 +242,7 @@ class SoloLatinoProvider(
         val epCoords = SoloLatinoMarkup.parseEpisodeCoordinatesFromUrl(normalizedUrl)
 
         var targetUrl = derivedParentUrl ?: normalizedUrl
-        var res = fetchHtmlCached(targetUrl, "$mainUrl/", useCache = true)
+        var res = fetchHtmlCached(targetUrl, "$mainUrl/", useCache = true, allowInteractivePrompt = true)
         var detail = if (res.code in 200..299 && res.text.isNotBlank()) {
             SoloLatinoMarkup.parseDetail(Jsoup.parse(res.text, res.url.ifBlank { targetUrl }), res.url.ifBlank { targetUrl }, mainUrl)
         } else {
@@ -236,7 +251,7 @@ class SoloLatinoProvider(
 
         // If episode URL failed parent resolution or parent page wasn't available, fall back to the episode page itself
         if ((detail == null || (detail.isSeriesLike && detail.episodes.isEmpty())) && targetUrl != normalizedUrl) {
-            val epRes = fetchHtmlCached(normalizedUrl, "$mainUrl/", useCache = true)
+            val epRes = fetchHtmlCached(normalizedUrl, "$mainUrl/", useCache = true, allowInteractivePrompt = true)
             if (epRes.code in 200..299 && epRes.text.isNotBlank()) {
                 val epDetail = SoloLatinoMarkup.parseDetail(
                     Jsoup.parse(epRes.text, epRes.url.ifBlank { normalizedUrl }),
@@ -246,7 +261,7 @@ class SoloLatinoProvider(
                 if (epDetail != null) {
                     val parentFromDoc = epDetail.parentSeriesUrl
                     if (!parentFromDoc.isNullOrBlank() && parentFromDoc != targetUrl) {
-                        val pRes = fetchHtmlCached(parentFromDoc, normalizedUrl, useCache = true)
+                        val pRes = fetchHtmlCached(parentFromDoc, normalizedUrl, useCache = true, allowInteractivePrompt = true)
                         val pDetail = if (pRes.code in 200..299 && pRes.text.isNotBlank()) {
                             SoloLatinoMarkup.parseDetail(Jsoup.parse(pRes.text, pRes.url.ifBlank { parentFromDoc }), parentFromDoc, mainUrl)
                         } else null
@@ -379,7 +394,7 @@ class SoloLatinoProvider(
     ): Boolean {
         val pageUrl = SoloLatinoMarkup.resolveUrl(mainUrl, data) ?: return false
         val wasCached = htmlCache.containsKey(pageUrl)
-        var res = fetchHtmlCached(pageUrl, "$mainUrl/", useCache = true)
+        var res = fetchHtmlCached(pageUrl, "$mainUrl/", useCache = true, allowInteractivePrompt = true)
         if (res.code !in 200..299 || res.text.isBlank()) return false
 
         var finalPageUrl = res.url.ifBlank { pageUrl }
@@ -420,13 +435,13 @@ class SoloLatinoProvider(
             for (iframeUrl in section.directIframeUrls) {
                 addTarget(iframeUrl, section.lazyEmbedLang ?: "Latino", "Reproductor", null)
             }
-            return out
+            return out.sortedBy { SoloLatinoMarkup.targetDispatchPriority(it.url, it.type) }
         }
 
         var targets = collectTargets(resolvedButtons, lazyApiRes, playerSection)
         if (targets.isEmpty() && wasCached) {
             htmlCache.remove(pageUrl)
-            val freshRes = fetchHtmlCached(pageUrl, "$mainUrl/", useCache = false)
+            val freshRes = fetchHtmlCached(pageUrl, "$mainUrl/", useCache = false, allowInteractivePrompt = true)
             if (freshRes.code in 200..299 && freshRes.text.isNotBlank()) {
                 res = freshRes
                 finalPageUrl = freshRes.url.ifBlank { pageUrl }
@@ -462,74 +477,80 @@ class SoloLatinoProvider(
             }
         }
 
-        coroutineScope {
-            targets.map { target ->
-                async(Dispatchers.IO) {
-                    linkGate.withPermit {
-                        withTimeoutOrNull(55_000L) {
-                            try {
-                                val lowerUrl = target.url.lowercase(Locale.ROOT)
-                                val lowerType = target.type?.lowercase(Locale.ROOT).orEmpty()
-                                val sourceLabel = "SoloLatino · ${target.langLabel} · ${target.label}"
-                                val ok = when {
-                                    lowerType == "mp4" -> {
-                                        safeCallback(
-                                            newExtractorLink(sourceLabel, "${target.label} MP4", target.url, INFER_TYPE) {
-                                                this.referer = "$mainUrl/"
-                                                this.headers = mapOf("Referer" to "$mainUrl/", "User-Agent" to client.currentUserAgent(target.url))
-                                                this.quality = Qualities.Unknown.value
-                                            },
-                                        )
-                                        true
+        val isSkyStream = client.isSkyStreamHost()
+        val totalBudgetMs = if (isSkyStream) 27_500L else 85_000L
+        val targetBudgetMs = if (isSkyStream) 26_000L else 55_000L
+
+        withTimeoutOrNull(totalBudgetMs) {
+            coroutineScope {
+                targets.map { target ->
+                    async(Dispatchers.IO) {
+                        linkGate.withPermit {
+                            withTimeoutOrNull(targetBudgetMs) {
+                                try {
+                                    val lowerUrl = target.url.lowercase(Locale.ROOT)
+                                    val lowerType = target.type?.lowercase(Locale.ROOT).orEmpty()
+                                    val sourceLabel = "SoloLatino · ${target.langLabel} · ${target.label}"
+                                    val ok = when {
+                                        lowerType == "mp4" -> {
+                                            safeCallback(
+                                                newExtractorLink(sourceLabel, "${target.label} MP4", target.url, INFER_TYPE) {
+                                                    this.referer = "$mainUrl/"
+                                                    this.headers = mapOf("Referer" to "$mainUrl/", "user-agent" to client.currentUserAgent(target.url))
+                                                    this.quality = Qualities.Unknown.value
+                                                },
+                                            )
+                                            true
+                                        }
+                                        lowerType == "gdrive" || lowerUrl.contains("drive.google.com") ->
+                                            SoloLatinoGDriveExtractor.extract(
+                                                url = target.url,
+                                                referer = finalPageUrl,
+                                                sourceLabel = sourceLabel,
+                                                subtitleCallback = safeSubtitleCallback,
+                                                callback = safeCallback,
+                                            )
+                                        lowerUrl.contains("embed69.org") ->
+                                            SoloLatinoEmbed69Resolver.extract(
+                                                embedUrl = target.url,
+                                                referer = finalPageUrl,
+                                                preferredLangTag = target.langLabel,
+                                                subtitleCallback = safeSubtitleCallback,
+                                                callback = safeCallback,
+                                                client = client,
+                                            )
+                                        SoloLatinoMarkup.isPelisSeriesHoyUrl(target.url) ->
+                                            SoloLatinoPelisSeriesHoyExtractor.extractWithClient(
+                                                client = client,
+                                                url = target.url,
+                                                referer = finalPageUrl,
+                                                langTag = target.langLabel,
+                                                subtitleCallback = safeSubtitleCallback,
+                                                callback = safeCallback,
+                                            )
+                                        else ->
+                                            SoloLatinoExtractorDispatcher.extract(
+                                                url = target.url,
+                                                referer = finalPageUrl,
+                                                sourceLabel = sourceLabel,
+                                                subtitleCallback = safeSubtitleCallback,
+                                                serverHint = target.label,
+                                                client = client,
+                                                callback = safeCallback,
+                                            )
                                     }
-                                    lowerType == "gdrive" || lowerUrl.contains("drive.google.com") ->
-                                        SoloLatinoGDriveExtractor.extract(
-                                            url = target.url,
-                                            referer = finalPageUrl,
-                                            sourceLabel = sourceLabel,
-                                            subtitleCallback = safeSubtitleCallback,
-                                            callback = safeCallback,
-                                        )
-                                    lowerUrl.contains("embed69.org") ->
-                                        SoloLatinoEmbed69Resolver.extract(
-                                            embedUrl = target.url,
-                                            referer = finalPageUrl,
-                                            preferredLangTag = target.langLabel,
-                                            subtitleCallback = safeSubtitleCallback,
-                                            callback = safeCallback,
-                                            client = client,
-                                        )
-                                    SoloLatinoMarkup.isPelisSeriesHoyUrl(target.url) ->
-                                        SoloLatinoPelisSeriesHoyExtractor.extractWithClient(
-                                            client = client,
-                                            url = target.url,
-                                            referer = finalPageUrl,
-                                            langTag = target.langLabel,
-                                            subtitleCallback = safeSubtitleCallback,
-                                            callback = safeCallback,
-                                        )
-                                    else ->
-                                        SoloLatinoExtractorDispatcher.extract(
-                                            url = target.url,
-                                            referer = finalPageUrl,
-                                            sourceLabel = sourceLabel,
-                                            subtitleCallback = safeSubtitleCallback,
-                                            serverHint = target.label,
-                                            client = client,
-                                            callback = safeCallback,
-                                        )
+                                    if (ok) emittedAny.set(true)
+                                    ok
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    false
                                 }
-                                if (ok) emittedAny.set(true)
-                                ok
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                false
-                            }
-                        } ?: false
+                            } ?: false
+                        }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
         }
         return emittedAny.get()
     }

@@ -57,7 +57,7 @@ import javax.crypto.spec.SecretKeySpec
 internal object SoloLatinoHostHttp {
     val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     const val DESKTOP_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
     const val MOBILE_UA = SoloLatinoSessionHelper.DEFAULT_USER_AGENT
 
     fun originOf(url: String, fallback: String = SoloLatinoMarkup.MAIN_URL): String {
@@ -921,7 +921,7 @@ open class SoloLatinoPelisSeriesHoyExtractor : ExtractorApi() {
             langTag: String?,
             subtitleCallback: (SubtitleFile) -> Unit,
             callback: (ExtractorLink) -> Unit,
-        ): Boolean = withTimeoutOrNull(52_000L) {
+        ): Boolean = withTimeoutOrNull(if (client.isSkyStreamHost()) 27_000L else 52_000L) {
             val origin = SoloLatinoHostHttp.originOf(url, "https://player.pelisserieshoy.com")
             val emitted = AtomicBoolean(false)
             val serverGate = Semaphore(3)
@@ -934,11 +934,11 @@ open class SoloLatinoPelisSeriesHoyExtractor : ExtractorApi() {
                         val baseHeaders = mapOf(
                             "Referer" to "$origin/",
                             "Origin" to origin,
-                            "User-Agent" to effectiveUa,
+                            "user-agent" to effectiveUa,
                         )
                         val job = launch(Dispatchers.IO) {
                             serverGate.withPermit {
-                                withTimeoutOrNull(22_000L) {
+                                withTimeoutOrNull(if (client.isSkyStreamHost()) 15_000L else 22_000L) {
                                     try {
                                         val effectiveLang = langTag ?: srv.langLabel
                                         val sourceLabel = "SoloLatino · $effectiveLang · ${srv.label}"
@@ -968,7 +968,7 @@ open class SoloLatinoPelisSeriesHoyExtractor : ExtractorApi() {
                                                 callback(
                                                     newExtractorLink(sourceLabel, "${srv.label} MP4", mp4Url, ExtractorLinkType.VIDEO) {
                                                         this.referer = if (isProxied) "$origin/" else ""
-                                                        this.headers = if (isProxied) streamHeaders else mapOf("User-Agent" to effectiveUa)
+                                                        this.headers = if (isProxied) streamHeaders else mapOf("user-agent" to effectiveUa)
                                                         this.quality = Qualities.Unknown.value
                                                     },
                                                 )
@@ -1037,7 +1037,7 @@ open class SoloLatinoPelisSeriesHoyExtractor : ExtractorApi() {
 }
 
 internal object SoloLatinoEmbed69Resolver {
-    private val hostGate = Semaphore(3)
+    private val hostGate = Semaphore(4)
 
     private fun serverPriority(serverName: String, url: String): Int {
         val lower = "${serverName.lowercase(Locale.ROOT)} ${url.lowercase(Locale.ROOT)}"
@@ -1061,78 +1061,83 @@ internal object SoloLatinoEmbed69Resolver {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit,
         client: SoloLatinoClient? = null,
-    ): Boolean = withTimeoutOrNull(50_000L) {
-        val effRef = referer?.takeIf { it.startsWith("http", ignoreCase = true) } ?: "${SoloLatinoMarkup.MAIN_URL}/"
-        val (pageHtml, pageFinalUrl) = if (client != null) {
-            val fetched = client.fetchExternalHtml(embedUrl, effRef) { target ->
-                val h = SoloLatinoMarkup.hostOf(target)
-                h == "embed69.org" || h.endsWith(".embed69.org")
-            }
-            if (fetched.code !in 200..299 || fetched.text.isBlank()) return@withTimeoutOrNull false
-            fetched.text to fetched.url.ifBlank { embedUrl }
-        } else {
-            val res = runCatching {
-                app.get(
-                    embedUrl,
-                    referer = effRef,
-                    headers = mapOf(
-                        "user-agent" to SoloLatinoHostHttp.MOBILE_UA,
-                        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                        "Accept-Language" to "es-419,es;q=0.9,en;q=0.8",
-                    ),
-                    timeout = 12L,
-                )
-            }.getOrNull() ?: return@withTimeoutOrNull false
-            if (!res.isSuccessful) return@withTimeoutOrNull false
-            res.text to res.url
-        }
-
-        val normalizedPreferredLang = preferredLangTag?.trim()?.takeIf { it.isNotEmpty() }
-        val mirrors = SoloLatinoMarkup.decryptEmbed69Page(pageHtml)
-            .sortedWith(
-                compareBy<SoloLatinoEmbed69Mirror>(
-                    { mirror ->
-                        if (normalizedPreferredLang != null && mirror.langLabel.equals(normalizedPreferredLang, ignoreCase = true)) 0 else 1
-                    },
-                    { mirror -> serverPriority(mirror.serverName, mirror.url) },
-                ),
-            )
-            .take(12)
-        if (mirrors.isEmpty()) return@withTimeoutOrNull false
-
-        val emitted = AtomicBoolean(false)
-        coroutineScope {
-            mirrors.map { mirror ->
-                async(Dispatchers.IO) {
-                    hostGate.withPermit {
-                        withTimeoutOrNull(24_000L) {
-                            try {
-                                val lang = mirror.langLabel.ifBlank { preferredLangTag ?: "Latino" }
-                                val label = mirror.serverName.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
-                                val sourceLabel = "SoloLatino · $lang · $label"
-                                SoloLatinoExtractorDispatcher.extract(
-                                    url = mirror.url,
-                                    referer = pageFinalUrl,
-                                    sourceLabel = sourceLabel,
-                                    subtitleCallback = subtitleCallback,
-                                    serverHint = mirror.serverName,
-                                    client = client,
-                                ) { link ->
-                                    emitted.set(true)
-                                    callback(link)
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                false
-                            }
-                        } ?: false
-                    }
+    ): Boolean {
+        val isSkyStream = client?.isSkyStreamHost() == true
+        val totalBudgetMs = if (isSkyStream) 25_000L else 45_000L
+        val perMirrorBudgetMs = if (isSkyStream) 12_000L else 18_000L
+        return withTimeoutOrNull(totalBudgetMs) {
+            val effRef = referer?.takeIf { it.startsWith("http", ignoreCase = true) } ?: "${SoloLatinoMarkup.MAIN_URL}/"
+            val (pageHtml, pageFinalUrl) = if (client != null) {
+                val fetched = client.fetchExternalHtml(embedUrl, effRef) { target ->
+                    val h = SoloLatinoMarkup.hostOf(target)
+                    h == "embed69.org" || h.endsWith(".embed69.org")
                 }
-            }.awaitAll()
-        }
-        emitted.get()
-    } ?: false
+                if (fetched.code !in 200..299 || fetched.text.isBlank()) return@withTimeoutOrNull false
+                fetched.text to fetched.url.ifBlank { embedUrl }
+            } else {
+                val res = runCatching {
+                    app.get(
+                        embedUrl,
+                        referer = effRef,
+                        headers = mapOf(
+                            "user-agent" to SoloLatinoHostHttp.MOBILE_UA,
+                            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                            "Accept-Language" to "es-419,es;q=0.9,en;q=0.8",
+                        ),
+                        timeout = 12L,
+                    )
+                }.getOrNull() ?: return@withTimeoutOrNull false
+                if (!res.isSuccessful) return@withTimeoutOrNull false
+                res.text to res.url
+            }
+
+            val normalizedPreferredLang = preferredLangTag?.trim()?.takeIf { it.isNotEmpty() }
+            val mirrors = SoloLatinoMarkup.decryptEmbed69Page(pageHtml)
+                .sortedWith(
+                    compareBy<SoloLatinoEmbed69Mirror>(
+                        { mirror ->
+                            if (normalizedPreferredLang != null && mirror.langLabel.equals(normalizedPreferredLang, ignoreCase = true)) 0 else 1
+                        },
+                        { mirror -> serverPriority(mirror.serverName, mirror.url) },
+                    ),
+                )
+                .take(12)
+            if (mirrors.isEmpty()) return@withTimeoutOrNull false
+
+            val emitted = AtomicBoolean(false)
+            coroutineScope {
+                mirrors.map { mirror ->
+                    async(Dispatchers.IO) {
+                        hostGate.withPermit {
+                            withTimeoutOrNull(perMirrorBudgetMs) {
+                                try {
+                                    val lang = mirror.langLabel.ifBlank { preferredLangTag ?: "Latino" }
+                                    val label = mirror.serverName.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
+                                    val sourceLabel = "SoloLatino · $lang · $label"
+                                    SoloLatinoExtractorDispatcher.extract(
+                                        url = mirror.url,
+                                        referer = pageFinalUrl,
+                                        sourceLabel = sourceLabel,
+                                        subtitleCallback = subtitleCallback,
+                                        serverHint = mirror.serverName,
+                                        client = client,
+                                    ) { link ->
+                                        emitted.set(true)
+                                        callback(link)
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    false
+                                }
+                            } ?: false
+                        }
+                    }
+                }.awaitAll()
+            }
+            emitted.get()
+        } ?: false
+    }
 }
 
 open class SoloLatinoVoeExtractor : ExtractorApi() {
@@ -1165,8 +1170,9 @@ open class SoloLatinoVoeExtractor : ExtractorApi() {
         ): Boolean = withTimeoutOrNull(30_000L) {
             // Prefer a clean mobile Chrome UA for VOE / DDoS-Guard HTTP requests (avoids "; wv)" filters)
             val activeUa = SoloLatinoHostHttp.MOBILE_UA
+            val skyKiller = client?.skyStreamKillerInterceptor()
             val baseHeaders = mapOf(
-                "User-Agent" to activeUa,
+                "user-agent" to activeUa,
                 "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language" to "es-419,es;q=0.9,en;q=0.8",
             )
@@ -1192,7 +1198,14 @@ open class SoloLatinoVoeExtractor : ExtractorApi() {
 
             for ((idx, candidate) in candidateStarts.withIndex()) {
                 val attempt = runCatching {
-                    app.get(candidate, referer = currentRef, headers = baseHeaders, cookies = cookies, timeout = if (idx == 0) 4L else 8L)
+                    app.get(
+                        candidate,
+                        referer = currentRef,
+                        headers = baseHeaders,
+                        cookies = cookies,
+                        interceptor = skyKiller,
+                        timeout = if (idx == 0) 6L else 10L,
+                    )
                 }.getOrNull()
                 if (attempt != null && attempt.code in 200..399 && attempt.text.isNotBlank()) {
                     cookies.putAll(attempt.cookies)
@@ -1217,7 +1230,7 @@ open class SoloLatinoVoeExtractor : ExtractorApi() {
                         currentRef = resUrl
                         currentUrl = nextUrl
                         val hopRes = runCatching {
-                            app.get(currentUrl, referer = currentRef, headers = baseHeaders, cookies = cookies, timeout = 10L)
+                            app.get(currentUrl, referer = currentRef, headers = baseHeaders, cookies = cookies, interceptor = skyKiller, timeout = 10L)
                         }.getOrNull()
                         if (hopRes != null) {
                             cookies.putAll(hopRes.cookies)
@@ -1256,7 +1269,7 @@ open class SoloLatinoVoeExtractor : ExtractorApi() {
                 if (challengeAttr.isNotEmpty()) {
                     val challengeUrl = SoloLatinoMarkup.resolveUrl(resUrl, challengeAttr) ?: challengeAttr
                     val chalRes = runCatching {
-                        app.get(challengeUrl, referer = resUrl, headers = baseHeaders + ("Accept" to "application/json, */*"), cookies = cookies, timeout = 8L)
+                        app.get(challengeUrl, referer = resUrl, headers = baseHeaders + ("Accept" to "application/json, */*"), cookies = cookies, interceptor = skyKiller, timeout = 8L)
                     }.getOrNull()
                     if (chalRes != null) {
                         cookies.putAll(chalRes.cookies)
@@ -1270,6 +1283,7 @@ open class SoloLatinoVoeExtractor : ExtractorApi() {
                                     headers = baseHeaders + mapOf("Origin" to origin, "Content-Type" to "application/x-www-form-urlencoded"),
                                     cookies = cookies,
                                     data = mapOf("_token" to token, "access" to accessVal, "altcha" to altchaPayload),
+                                    interceptor = skyKiller,
                                     timeout = 10L,
                                 )
                             }.getOrNull()
@@ -1282,7 +1296,7 @@ open class SoloLatinoVoeExtractor : ExtractorApi() {
                                     val postRedir = SoloLatinoVoeCrypto.findRedirect(resText)
                                     if (postRedir != null && postRedir != resUrl) {
                                         val nextUrl = SoloLatinoMarkup.resolveUrl(resUrl, postRedir) ?: postRedir
-                                        val r2 = runCatching { app.get(nextUrl, referer = resUrl, headers = baseHeaders, cookies = cookies, timeout = 10L) }.getOrNull()
+                                        val r2 = runCatching { app.get(nextUrl, referer = resUrl, headers = baseHeaders, cookies = cookies, interceptor = skyKiller, timeout = 10L) }.getOrNull()
                                         if (r2 != null) {
                                             cookies.putAll(r2.cookies)
                                             resCode = r2.code
@@ -1326,7 +1340,7 @@ open class SoloLatinoVoeExtractor : ExtractorApi() {
             val streamHeaders = mapOf(
                 "Origin" to origin,
                 "Referer" to "$origin/",
-                "User-Agent" to activeUa,
+                "user-agent" to activeUa,
             )
 
             val captionsNode = decrypted.get("captions")
@@ -1405,6 +1419,7 @@ open class SoloLatinoVidHideExtractor : ExtractorApi() {
             client: SoloLatinoClient? = null,
         ): Boolean = withTimeoutOrNull(14_000L) {
             val activeUa = client?.currentUserAgent(url) ?: SoloLatinoHostHttp.MOBILE_UA
+            val skyKiller = client?.skyStreamKillerInterceptor()
             val normalizedUrl = SoloLatinoVidHideParser.normalizeEmbedUrl(url)
             val parsedUri = runCatching { URI(normalizedUrl) }.getOrNull()
             val pathWithQuery = buildString {
@@ -1423,18 +1438,17 @@ open class SoloLatinoVidHideExtractor : ExtractorApi() {
             }.take(5)
 
             val reqHeaders = mapOf(
-                "User-Agent" to activeUa,
+                "user-agent" to activeUa,
                 "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language" to "es-419,es;q=0.9,en;q=0.8",
             )
             val effRef = referer?.takeIf { it.isNotBlank() } ?: "${SoloLatinoMarkup.MAIN_URL}/"
 
-            var firstFallback: Pair<SoloLatinoVidHideParsed, String>? = null
             var emittedSubs = false
 
             for (candidate in candidateUrls) {
                 val res = try {
-                    app.get(candidate, referer = effRef, headers = reqHeaders, timeout = 5L)
+                    app.get(candidate, referer = effRef, headers = reqHeaders, interceptor = skyKiller, timeout = 6L)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -1461,38 +1475,26 @@ open class SoloLatinoVidHideExtractor : ExtractorApi() {
                 val streamHeaders = mapOf(
                     "Origin" to attempt.origin,
                     "Referer" to "${attempt.origin}/",
-                    "User-Agent" to activeUa,
+                    "user-agent" to activeUa,
                 )
-                val preferredFallback = attempt.streams.firstOrNull { it.first != "hls3" }?.second ?: attempt.streams.first().second
-                if (firstFallback == null) firstFallback = attempt to preferredFallback
 
-                for ((_, streamUrl) in attempt.streams) {
-                    val links = withTimeoutOrNull(4_500L) {
-                        runCatching {
-                            M3u8Helper.generateM3u8(sourceLabel, streamUrl, "${attempt.origin}/", headers = streamHeaders)
-                        }.getOrElse { emptyList() }
-                    }.orEmpty()
-                    if (links.isNotEmpty()) {
-                        links.forEach(callback)
-                        return@withTimeoutOrNull true
+                var emittedStream = false
+                for ((key, streamUrl) in attempt.streams) {
+                    if (key == "hls3" && emittedStream) continue
+                    val ok = SoloLatinoHlsHelper.emitHlsSafely(
+                        sourceName = sourceLabel,
+                        displayName = "EarnVids",
+                        masterUrl = streamUrl,
+                        referer = "${attempt.origin}/",
+                        headers = streamHeaders,
+                    ) { link ->
+                        emittedStream = true
+                        callback(link)
                     }
+                    if (ok) return@withTimeoutOrNull true
                 }
             }
-
-            val (fallbackParsed, fallbackUrl) = firstFallback ?: return@withTimeoutOrNull false
-            val streamHeaders = mapOf(
-                "Origin" to fallbackParsed.origin,
-                "Referer" to "${fallbackParsed.origin}/",
-                "User-Agent" to activeUa,
-            )
-            callback(
-                newExtractorLink(sourceLabel, "EarnVids", fallbackUrl, ExtractorLinkType.M3U8) {
-                    this.referer = "${fallbackParsed.origin}/"
-                    this.headers = streamHeaders
-                    this.quality = Qualities.Unknown.value
-                },
-            )
-            true
+            false
         } ?: false
     }
 }
@@ -1539,14 +1541,15 @@ open class SoloLatinoStreamWishExtractor : ExtractorApi() {
             client: SoloLatinoClient? = null,
         ): Boolean = withTimeoutOrNull(18_000L) {
             val activeUa = client?.currentUserAgent(url) ?: SoloLatinoHostHttp.MOBILE_UA
+            val skyKiller = client?.skyStreamKillerInterceptor()
             val baseHeaders = mapOf(
-                "User-Agent" to activeUa,
+                "user-agent" to activeUa,
                 "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language" to "es-419,es;q=0.9,en;q=0.8",
             )
             val effRef = referer?.takeIf { it.isNotBlank() } ?: "${SoloLatinoMarkup.MAIN_URL}/"
             val initialRes = runCatching {
-                app.get(url, referer = effRef, headers = baseHeaders, timeout = 6L)
+                app.get(url, referer = effRef, headers = baseHeaders, interceptor = skyKiller, timeout = 7L)
             }.getOrNull()
             var resUrl = initialRes?.url ?: url
             var resText = initialRes?.text.orEmpty()
@@ -1567,7 +1570,7 @@ open class SoloLatinoStreamWishExtractor : ExtractorApi() {
                 if (fileCode.isNotEmpty()) {
                     for (mirror in REDIRECT_HOSTS.take(4)) {
                         val hopped = runCatching {
-                            app.get("$mirror/e/$fileCode", referer = resUrl, headers = baseHeaders, timeout = 4L)
+                            app.get("$mirror/e/$fileCode", referer = resUrl, headers = baseHeaders, interceptor = skyKiller, timeout = 5L)
                         }.getOrNull() ?: continue
                         resCode = hopped.code
                         resUrl = hopped.url
@@ -1624,7 +1627,7 @@ open class SoloLatinoStreamWishExtractor : ExtractorApi() {
             val streamHeaders = mapOf(
                 "Origin" to parsed.origin,
                 "Referer" to "${parsed.origin}/",
-                "User-Agent" to userAgent,
+                "user-agent" to userAgent,
             )
             for ((lbl, subUrl) in parsed.subtitles) subtitleCallback(newSubtitleFile(lbl, subUrl))
             var emitted = false
@@ -1660,7 +1663,7 @@ open class SoloLatinoStreamWishExtractor : ExtractorApi() {
             if (shortCode.isEmpty()) return false
 
             val apiHeaders = mapOf(
-                "User-Agent" to userAgent,
+                "user-agent" to userAgent,
                 "Accept" to "application/json, text/plain, */*",
                 "Referer" to pageUrl,
             )
@@ -1708,7 +1711,7 @@ open class SoloLatinoStreamWishExtractor : ExtractorApi() {
             val streamHeaders = mapOf(
                 "Origin" to origin,
                 "Referer" to "$origin/",
-                "User-Agent" to userAgent,
+                "user-agent" to userAgent,
             )
 
             var emitted = false
@@ -2366,7 +2369,7 @@ internal object SoloLatinoExtractorDispatcher {
                 displayName = "HLS",
                 masterUrl = cleanUrl,
                 referer = referer ?: "$origin/",
-                headers = mapOf("Referer" to (referer ?: "$origin/"), "User-Agent" to ua),
+                headers = mapOf("Referer" to (referer ?: "$origin/"), "user-agent" to ua),
                 callback = callback,
             )
         }
@@ -2376,7 +2379,7 @@ internal object SoloLatinoExtractorDispatcher {
             callback(
                 newExtractorLink(sourceLabel, "MP4", cleanUrl, INFER_TYPE) {
                     this.referer = referer ?: "$origin/"
-                    this.headers = mapOf("User-Agent" to ua)
+                    this.headers = mapOf("user-agent" to ua)
                     this.quality = Qualities.Unknown.value
                 },
             )

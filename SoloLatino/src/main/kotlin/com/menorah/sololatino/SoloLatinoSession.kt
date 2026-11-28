@@ -1,12 +1,19 @@
 package com.menorah.sololatino
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -23,6 +30,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -36,12 +46,14 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
+import java.lang.reflect.Modifier
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -86,9 +98,200 @@ internal data class SoloLatinoWebPshProbeResult(
     val userAgent: String,
 )
 
+internal data class SoloLatinoPersistedSession(
+    val siteCookies: String = "",
+    val pshCookies: String = "",
+    val userAgent: String = "",
+    val savedAtMs: Long = 0L,
+)
+
+/**
+ * Runtime host capability detection without compile-time coupling.
+ * - On SkyStream (`cs3_engine`), `HostHooks.webView != null`, `ClearanceInterceptor` runs on
+ *   `app.baseClient`, `CloudflareKiller` delegates safely without wiping global cookies, and
+ *   engine calls run under `BrokerClock` (which only pauses inside SkyStream host calls).
+ * - On CloudStream, `CommonActivity.activity` gives us a live foreground `Activity` for an
+ *   invisible attached `WebView` when Cloudflare challenges need a real browser frame.
+ */
+internal object SoloLatinoHostRuntime {
+    private val CHROME_MAJOR_REGEX = Regex("""Chrome/(\d+)\.""")
+    private val skystreamKillerRef = AtomicReference<Interceptor?>()
+    private val skystreamChecked = AtomicBoolean(false)
+
+    fun isSkyStreamHost(): Boolean = runCatching {
+        val cls = Class.forName("dev.akash.cs3engine.host.HostHooks")
+        val instance = cls.getField("INSTANCE").get(null)
+        val webView = cls.getMethod("getWebView").invoke(instance)
+        webView != null
+    }.getOrDefault(false)
+
+    fun skyStreamKillerInterceptor(): Interceptor? {
+        if (!isSkyStreamHost()) return null
+        skystreamKillerRef.get()?.let { return it }
+        if (skystreamChecked.compareAndSet(false, true)) {
+            val killer = runCatching {
+                Class.forName("com.lagradost.cloudstream3.network.CloudflareKiller")
+                    .getDeclaredConstructor()
+                    .newInstance() as? Interceptor
+            }.getOrNull()
+            if (killer != null) skystreamKillerRef.compareAndSet(null, killer)
+        }
+        return skystreamKillerRef.get()
+    }
+
+    fun skyStreamClearance(host: String): Pair<String, Map<String, String>>? {
+        if (!isSkyStreamHost() || host.isBlank()) return null
+        return runCatching {
+            val storeCls = Class.forName("dev.akash.cs3engine.host.WebClearanceStore")
+            val storeInst = storeCls.getField("INSTANCE").get(null)
+            val clearance = storeCls.getMethod("clearanceFor", String::class.java).invoke(storeInst, host)
+                ?: return@runCatching null
+            val wcCls = clearance.javaClass
+            val ua = wcCls.getMethod("getUserAgent").invoke(clearance) as? String ?: return@runCatching null
+            @Suppress("UNCHECKED_CAST")
+            val cookies = wcCls.getMethod("getCookies").invoke(clearance) as? Map<String, String> ?: return@runCatching null
+            if (ua.isBlank()) null else ua to cookies
+        }.getOrNull()
+    }
+
+    fun skyStreamBrowserAgent(): String? {
+        if (!isSkyStreamHost()) return null
+        val hookAgent = runCatching {
+            val cls = Class.forName("dev.akash.cs3engine.host.HostHooks")
+            val inst = cls.getField("INSTANCE").get(null)
+            val fn = cls.getMethod("getBrowserAgent").invoke(inst)
+            val invokeFn = fn?.javaClass?.getMethod("invoke")
+            invokeFn?.invoke(fn) as? String
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        if (hookAgent != null) return hookAgent
+        return runCatching {
+            val cls = Class.forName("com.lagradost.cloudstream3.network.WebViewResolver")
+            val companion = cls.getField("Companion").get(null)
+            (companion.javaClass.getMethod("getWebViewUserAgent").invoke(companion) as? String)
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    fun findLiveActivity(preferredContext: Context? = null): Activity? {
+        tailrec fun unwrap(ctx: Context?): Activity? = when (ctx) {
+            is Activity -> ctx
+            is ContextWrapper -> unwrap(ctx.baseContext)
+            else -> null
+        }
+        unwrap(preferredContext)?.takeIf { !it.isFinishing && !it.isDestroyed }?.let { return it }
+        return runCatching {
+            val cls = Class.forName("com.lagradost.cloudstream3.CommonActivity")
+            val instField = cls.fields.firstOrNull { it.name == "INSTANCE" && Modifier.isStatic(it.modifiers) }
+            val inst = instField?.get(null)
+            val act = runCatching { cls.getMethod("getActivity").invoke(inst) as? Activity }.getOrNull()
+                ?: runCatching { cls.getField("activity").get(inst) as? Activity }.getOrNull()
+            act?.takeIf { !it.isFinishing && !it.isDestroyed }
+        }.getOrNull()
+    }
+
+    fun webViewMajorVersion(context: Context?): Int? {
+        if (context == null) return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val pkgVersion = runCatching {
+                WebView.getCurrentWebViewPackage()?.versionName
+            }.getOrNull()
+            pkgVersion?.substringBefore('.')?.toIntOrNull()?.let { return it }
+        }
+        val sysUa = runCatching { WebSettings.getDefaultUserAgent(context.applicationContext ?: context) }.getOrNull()
+        val uaMajor = sysUa?.let { CHROME_MAJOR_REGEX.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+        if (uaMajor != null) return uaMajor
+        val pm = context.packageManager ?: return null
+        for (pkg in listOf("com.google.android.webview", "com.android.webview", "com.android.chrome")) {
+            val vName = runCatching {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(pkg, 0)?.versionName
+            }.getOrNull() ?: continue
+            vName.substringBefore('.').toIntOrNull()?.let { return it }
+        }
+        return null
+    }
+}
+
+internal class AndroidSoloLatinoSessionStore(context: Context) {
+    private val prefs = (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    @Volatile
+    private var cached: SoloLatinoPersistedSession = SoloLatinoPersistedSession(
+        siteCookies = prefs.getString(KEY_SITE_COOKIES, "").orEmpty(),
+        pshCookies = prefs.getString(KEY_PSH_COOKIES, "").orEmpty(),
+        userAgent = prefs.getString(KEY_USER_AGENT, "").orEmpty(),
+        savedAtMs = prefs.getLong(KEY_SAVED_AT, 0L),
+    )
+
+    fun read(): SoloLatinoPersistedSession = cached
+
+    fun saveSiteCookies(cookieHeader: String, userAgent: String) {
+        if (cookieHeader.isBlank() && userAgent.isBlank()) return
+        val current = cached
+        val mergedSite = SoloLatinoSessionHelper.mergeCookieHeaders(current.siteCookies, cookieHeader)
+        val next = current.copy(
+            siteCookies = mergedSite,
+            userAgent = userAgent.ifBlank { current.userAgent },
+            savedAtMs = System.currentTimeMillis(),
+        )
+        cached = next
+        prefs.edit()
+            .putString(KEY_SITE_COOKIES, next.siteCookies)
+            .putString(KEY_USER_AGENT, next.userAgent)
+            .putLong(KEY_SAVED_AT, next.savedAtMs)
+            .apply()
+    }
+
+    fun savePshCookies(cookieHeader: String, userAgent: String) {
+        if (cookieHeader.isBlank() && userAgent.isBlank()) return
+        val current = cached
+        val mergedPsh = SoloLatinoSessionHelper.mergeCookieHeaders(current.pshCookies, cookieHeader)
+        val next = current.copy(
+            pshCookies = mergedPsh,
+            userAgent = userAgent.ifBlank { current.userAgent },
+            savedAtMs = System.currentTimeMillis(),
+        )
+        cached = next
+        prefs.edit()
+            .putString(KEY_PSH_COOKIES, next.pshCookies)
+            .putString(KEY_USER_AGENT, next.userAgent)
+            .putLong(KEY_SAVED_AT, next.savedAtMs)
+            .apply()
+    }
+
+    fun restoreMissingToCookieManager() {
+        val current = cached
+        SoloLatinoSessionHelper.syncMissingCookiesToWebView(SoloLatinoMarkup.MAIN_URL, current.siteCookies)
+        SoloLatinoSessionHelper.syncMissingCookiesToWebView("https://player.pelisserieshoy.com", current.pshCookies)
+    }
+
+    fun clear() {
+        cached = SoloLatinoPersistedSession()
+        prefs.edit().clear().apply()
+        runCatching {
+            val cm = CookieManager.getInstance()
+            for (domainUrl in listOf(SoloLatinoMarkup.MAIN_URL, "https://player.pelisserieshoy.com", "https://embed69.org")) {
+                val existing = cm.getCookie(domainUrl).orEmpty()
+                for (name in SoloLatinoSessionHelper.parseCookieHeader(existing).keys) {
+                    cm.setCookie(domainUrl, "$name=; Max-Age=0; Path=/")
+                }
+            }
+            cm.flush()
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "sololatino_session_v1"
+        private const val KEY_SITE_COOKIES = "site_cookies"
+        private const val KEY_PSH_COOKIES = "psh_cookies"
+        private const val KEY_USER_AGENT = "user_agent"
+        private const val KEY_SAVED_AT = "saved_at_ms"
+    }
+}
+
 internal object SoloLatinoSessionHelper {
     const val DEFAULT_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36"
 
     fun parseCookieHeader(raw: String?): LinkedHashMap<String, String> {
         val out = linkedMapOf<String, String>()
@@ -116,12 +319,37 @@ internal object SoloLatinoSessionHelper {
         return merged
     }
 
+    fun mergeCookieHeaders(primary: String, secondary: String): String =
+        mergeCookies(parseCookieHeader(primary), parseCookieHeader(secondary))
+            .entries
+            .joinToString("; ") { "${it.key}=${it.value}" }
+
+    fun syncMissingCookiesToWebView(url: String, cookieHeader: String?) {
+        if (cookieHeader.isNullOrBlank()) return
+        val desired = parseCookieHeader(cookieHeader)
+        if (desired.isEmpty()) return
+        runCatching {
+            val cm = CookieManager.getInstance()
+            val existing = parseCookieHeader(cm.getCookie(url))
+            var wrote = false
+            for ((name, value) in desired) {
+                if (existing.keys.none { it.equals(name, ignoreCase = true) }) {
+                    cm.setCookie(url, "$name=$value; Path=/; Secure")
+                    wrote = true
+                }
+            }
+            if (wrote) cm.flush()
+        }
+    }
+
     fun looksLikeCloudflareAccessDenied(code: Int, body: String): Boolean {
         if (code != 403 && code != 200 && code != 503) return false
         return body.contains("used Cloudflare to restrict access", ignoreCase = true) ||
             body.contains("Attention Required! | Cloudflare", ignoreCase = true) ||
+            body.contains("Sorry, you have been blocked", ignoreCase = true) ||
             (body.contains("Access denied", ignoreCase = true) && body.contains("Cloudflare", ignoreCase = true)) ||
-            body.contains("error code: 1020", ignoreCase = true)
+            body.contains("error code: 1020", ignoreCase = true) ||
+            body.contains("error code: 1005", ignoreCase = true)
     }
 
     fun isChromiumErrorPage(body: String): Boolean =
@@ -129,6 +357,7 @@ internal object SoloLatinoSessionHelper {
             body.contains("<title>Webpage not available</title>", ignoreCase = true)
 
     fun looksLikeCloudflareChallenge(code: Int, body: String): Boolean {
+        if (looksLikeCloudflareAccessDenied(code, body)) return false
         if (body.contains("_cf_chl_opt", ignoreCase = true) ||
             body.contains("challenge-platform", ignoreCase = true) ||
             body.contains("cf-turnstile", ignoreCase = true) ||
@@ -140,7 +369,6 @@ internal object SoloLatinoSessionHelper {
         return (code == 403 || code == 503) &&
             (body.isBlank() ||
                 body.contains("Just a moment", ignoreCase = true) ||
-                looksLikeCloudflareAccessDenied(code, body) ||
                 body.contains("cf-error-details", ignoreCase = true))
     }
 
@@ -161,12 +389,16 @@ internal object SoloLatinoSessionHelper {
         return emptyMap()
     }
 
+    /**
+     * Uses lowercase `"user-agent"` matching CloudStream's RequestsHelper.DEFAULT_HEADERS so
+     * NiceHttp replaces the default header instead of sending duplicate/stale User-Agent headers.
+     */
     fun buildBrowserHeaders(
         userAgent: String,
         referer: String = "${SoloLatinoMarkup.MAIN_URL}/",
         isAjax: Boolean = false,
     ): LinkedHashMap<String, String> = linkedMapOf(
-        "User-Agent" to userAgent,
+        "user-agent" to userAgent,
         "Accept" to if (isAjax) "application/json, text/plain, */*" else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language" to "es-419,es;q=0.9,en;q=0.8",
         "Referer" to referer,
@@ -195,14 +427,25 @@ internal data class SoloLatinoWebPlayersResponse(
 )
 
 internal object SoloLatinoWebTransport {
-    private const val WEBVIEW_TIMEOUT_MS = 26_000L
+    private const val WEBVIEW_TIMEOUT_MS = 22_000L
+    private const val INTERACTIVE_TIMEOUT_MS = 50_000L
     private const val MAX_BODY_CHARS = 2_500_000
-    private const val VIEWPORT_WIDTH = 412
-    private const val VIEWPORT_HEIGHT = 915
+    private const val FALLBACK_WIDTH_PX = 412
+    private const val FALLBACK_HEIGHT_PX = 732
+    private const val PROMPT_COOLDOWN_MS = 180_000L
 
-    // Serialize WebView creation to 1 instance at a time so Chromium native memory stays bounded
-    // and renderer kills / OOM crashes never happen during heavy link resolution.
+    // Silent minimal glance read while Cloudflare challenge JS executes: never touch outerHTML
+    // or query DOM elements while `_cf_chl_opt` runs (Turnstile detects DOM inspection and loops).
+    private const val SILENT_GLANCE_JS =
+        "JSON.stringify({t:document.title||'',u:location.href,r:document.readyState,cf:typeof window._cf_chl_opt!=='undefined'})"
+
     private val slots = Semaphore(1)
+
+    @Volatile
+    private var lastInteractiveDismissedAtMs: Long = 0L
+
+    @Volatile
+    private var lastInteractiveSuccessAtMs: Long = 0L
 
     private val challengeHosts = listOf(
         "challenges.cloudflare.com",
@@ -210,6 +453,8 @@ internal object SoloLatinoWebTransport {
         "cloudflare.net",
         "cloudflareinsights.com",
         "cdnjs.cloudflare.com",
+        "cloudflarecaptcha.com",
+        "turnstile",
         "hcaptcha.com",
         "gstatic.com",
         "recaptcha.net",
@@ -233,21 +478,9 @@ internal object SoloLatinoWebTransport {
         "franecki.net",
     )
 
-    private val MEDIA_OR_FONT_EXT_REGEX = Regex(
-        """\.(?:jpg|jpeg|png|webp|gif|avif|svg|ico|woff2?|ttf|eot|mp4|m4s|m3u8|ts|mp3|ogg|webm)(?:\?.*)?$""",
+    private val MEDIA_EXT_REGEX = Regex(
+        """\.(?:mp4|m4s|m3u8|ts|mp3|ogg|webm)(?:\?.*)?$""",
         RegexOption.IGNORE_CASE,
-    )
-    private val IMAGE_EXT_REGEX = Regex("""\.(?:jpg|jpeg|png|webp|gif|avif|svg|ico)(?:\?.*)?$""", RegexOption.IGNORE_CASE)
-    private val TRANSPARENT_1PX_PNG = byteArrayOf(
-        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(),
-        0x89.toByte(), 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
-        0x54, 0x78, 0x9C.toByte(), 0x63, 0x00, 0x01, 0x00, 0x00,
-        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4.toByte(), 0x00,
-        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(),
-        0x42, 0x60, 0x82.toByte(),
     )
 
     private val SAFE_TEARDOWN_CLIENT = object : WebViewClient() {
@@ -257,7 +490,9 @@ internal object SoloLatinoWebTransport {
 
     private fun isAllowedInfrastructureHost(host: String): Boolean {
         val h = host.lowercase()
-        return challengeHosts.any { h == it || h.endsWith(".$it") }
+        if (h.isEmpty()) return false
+        return challengeHosts.any { h == it || h.endsWith(".$it") || (it == "turnstile" && h.contains("cloudflare")) } ||
+            h.contains("cloudflarecaptcha.com")
     }
 
     private fun isAdOrTrackerHost(host: String): Boolean {
@@ -265,40 +500,21 @@ internal object SoloLatinoWebTransport {
         return adOrTrackerHostMarkers.any { h.contains(it) }
     }
 
-    private fun isImageRequest(request: WebResourceRequest): Boolean {
-        val path = request.url?.path.orEmpty()
-        if (IMAGE_EXT_REGEX.containsMatchIn(path)) return true
-        val accept = request.requestHeaders?.entries
-            ?.firstOrNull { it.key.equals("Accept", ignoreCase = true) }
-            ?.value
-            .orEmpty()
-        return accept.contains("image/", ignoreCase = true)
-    }
-
-    private fun isHeavyStaticAsset(request: WebResourceRequest): Boolean {
+    private fun isHeavyVideoMedia(request: WebResourceRequest): Boolean {
         val path = request.url?.path.orEmpty()
         if (path.contains("/cdn-cgi/", ignoreCase = true)) return false
-        if (MEDIA_OR_FONT_EXT_REGEX.containsMatchIn(path)) return true
-        val accept = request.requestHeaders?.entries
-            ?.firstOrNull { it.key.equals("Accept", ignoreCase = true) }
-            ?.value
-            .orEmpty()
-        return accept.contains("image/", ignoreCase = true)
+        return MEDIA_EXT_REGEX.containsMatchIn(path)
     }
 
-    private fun blockedResourceResponse(request: WebResourceRequest): WebResourceResponse =
-        if (isImageRequest(request)) {
-            WebResourceResponse("image/png", null, ByteArrayInputStream(TRANSPARENT_1PX_PNG))
-        } else {
-            WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-        }
+    private fun emptyBlockedResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
     private fun createSafeChromeClient(onConsoleErr: ((String) -> Unit)? = null): WebChromeClient = object : WebChromeClient() {
         override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
             if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                 onConsoleErr?.invoke("${consoleMessage.message()}@${consoleMessage.lineNumber()}")
             }
-            return super.onConsoleMessage(consoleMessage)
+            return true
         }
 
         override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
@@ -338,17 +554,28 @@ internal object SoloLatinoWebTransport {
         }
     }
 
-    /**
-     * Never override settings.userAgentString here unless explicit test override is impossible;
-     * Cloudflare validates User-Agent against Chromium's Sec-CH-UA client hints and TLS fingerprint.
-     */
+    private data class WebViewContainer(
+        val view: WebView,
+        val hostFrame: FrameLayout?,
+        val density: Float,
+        val widthPx: Int,
+        val heightPx: Int,
+        val attachedToActivity: Boolean,
+    )
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configureWebView(
-        view: WebView,
+    private fun createConfiguredWebView(
+        context: Context,
         overrideUserAgent: String? = null,
-        blockImages: Boolean = true,
         onConsoleErr: ((String) -> Unit)? = null,
-    ) {
+    ): WebViewContainer {
+        val activity = SoloLatinoHostRuntime.findLiveActivity(context)
+        val viewContext = activity ?: (context.applicationContext ?: context)
+        val density = viewContext.resources?.displayMetrics?.density?.takeIf { it > 0f } ?: 1f
+        val widthPx = (360f * density).toInt().coerceIn(320, 480)
+        val heightPx = (640f * density).toInt().coerceIn(560, 854)
+
+        val view = WebView(viewContext)
         runCatching {
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
@@ -361,33 +588,162 @@ internal object SoloLatinoWebTransport {
             allowContentAccess = false
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
-            if (blockImages) {
-                loadsImagesAutomatically = false
-                blockNetworkImage = true
-            }
+            // Keep images enabled so Turnstile/captcha widgets render cleanly.
+            loadsImagesAutomatically = true
+            blockNetworkImage = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            textZoom = 100
             mediaPlaybackRequiresUserGesture = true
             if (!overrideUserAgent.isNullOrBlank()) {
                 userAgentString = overrideUserAgent
             }
         }
         view.webChromeClient = createSafeChromeClient(onConsoleErr)
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(VIEWPORT_WIDTH, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(VIEWPORT_HEIGHT, View.MeasureSpec.EXACTLY),
-        )
-        view.layout(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT)
+
+        var attachedFrame: FrameLayout? = null
+        var attached = false
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+            runCatching {
+                val root = activity.findViewById<ViewGroup>(android.R.id.content)
+                if (root != null) {
+                    val frame = FrameLayout(activity).apply {
+                        alpha = 0f
+                        isClickable = false
+                        isFocusable = false
+                        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    }
+                    frame.addView(
+                        view,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        ),
+                    )
+                    root.addView(frame, 0, FrameLayout.LayoutParams(widthPx, heightPx))
+                    attachedFrame = frame
+                    attached = true
+                }
+            }
+        }
+        if (!attached) {
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(FALLBACK_WIDTH_PX, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(FALLBACK_HEIGHT_PX, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, FALLBACK_WIDTH_PX, FALLBACK_HEIGHT_PX)
+        }
+        return WebViewContainer(view, attachedFrame, density, widthPx, heightPx, attached)
     }
 
-    private fun destroyWebViewSafely(view: WebView?) {
-        if (view == null) return
-        runCatching { view.stopLoading() }
-        runCatching { view.webChromeClient = null }
-        runCatching { view.webViewClient = SAFE_TEARDOWN_CLIENT }
-        runCatching { view.onPause() }
-        runCatching { view.clearHistory() }
-        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
-        runCatching { view.removeAllViews() }
-        runCatching { view.destroy() }
+    private fun dispatchTurnstileTap(container: WebViewContainer, tapIndex: Int) {
+        if (!container.attachedToActivity) return
+        runCatching {
+            val d = container.density
+            val tx = (55f * d).coerceIn(20f, container.widthPx - 20f)
+            val rowOffset = when (tapIndex) {
+                0 -> 260f
+                1 -> 305f
+                else -> 345f
+            }
+            val ty = (rowOffset * d).coerceIn(80f, container.heightPx - 40f)
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, tx, ty, 0)
+            val up = MotionEvent.obtain(now, now + 50L, MotionEvent.ACTION_UP, tx, ty, 0)
+            container.view.dispatchTouchEvent(down)
+            container.view.dispatchTouchEvent(up)
+            down.recycle()
+            up.recycle()
+        }
+    }
+
+    private fun destroyWebViewSafely(view: WebView?, hostFrame: FrameLayout? = null, dialog: AlertDialog? = null) {
+        runCatching { dialog?.dismiss() }
+        if (view == null && hostFrame == null) return
+        runCatching {
+            if (view != null) {
+                view.stopLoading()
+                view.webChromeClient = null
+                view.webViewClient = SAFE_TEARDOWN_CLIENT
+                view.onPause()
+                view.clearHistory()
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.removeAllViews()
+            }
+        }
+        runCatching { (hostFrame?.parent as? ViewGroup)?.removeView(hostFrame) }
+        runCatching { hostFrame?.removeAllViews() }
+        runCatching { view?.destroy() }
+    }
+
+    private fun canPromoteInteractivePrompt(context: Context): Boolean {
+        if (SoloLatinoHostRuntime.isSkyStreamHost()) return false
+        val activity = SoloLatinoHostRuntime.findLiveActivity(context) ?: return false
+        if (activity.isFinishing || activity.isDestroyed) return false
+        val wvMajor = SoloLatinoHostRuntime.webViewMajorVersion(context)
+        if (wvMajor != null && wvMajor < 120) return false
+        val now = System.currentTimeMillis()
+        if (now - lastInteractiveDismissedAtMs < PROMPT_COOLDOWN_MS) return false
+        return true
+    }
+
+    private fun promoteToInteractiveDialog(
+        context: Context,
+        container: WebViewContainer,
+        onCancelled: () -> Unit,
+    ): AlertDialog? {
+        val activity = SoloLatinoHostRuntime.findLiveActivity(context) ?: return null
+        if (activity.isFinishing || activity.isDestroyed) return null
+        return runCatching {
+            val view = container.view
+            (view.parent as? ViewGroup)?.removeView(view)
+            (container.hostFrame?.parent as? ViewGroup)?.removeView(container.hostFrame)
+            val d = container.density
+            val rootLayout = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
+            }
+            val header = TextView(activity).apply {
+                text = "SoloLatino requiere verificación de seguridad. Si ves la casilla, tócala una vez; esta ventana se cerrará sola al validar."
+                textSize = 13.5f
+                setPadding(0, 0, 0, (8 * d).toInt())
+            }
+            val webBox = FrameLayout(activity).apply {
+                addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        (440 * d).toInt().coerceAtLeast(380),
+                    ),
+                )
+            }
+            rootLayout.addView(header)
+            rootLayout.addView(
+                webBox,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (440 * d).toInt().coerceAtLeast(380),
+                ),
+            )
+            AlertDialog.Builder(activity)
+                .setTitle("Verificación · SoloLatino")
+                .setView(rootLayout)
+                .setNegativeButton("Cancelar") { dlg, _ ->
+                    lastInteractiveDismissedAtMs = System.currentTimeMillis()
+                    dlg.dismiss()
+                    onCancelled()
+                }
+                .setOnCancelListener {
+                    lastInteractiveDismissedAtMs = System.currentTimeMillis()
+                    onCancelled()
+                }
+                .create()
+                .apply {
+                    setCanceledOnTouchOutside(false)
+                    show()
+                }
+        }.getOrNull()
     }
 
     private fun parseJsonObject(raw: String?): JSONObject? = try {
@@ -397,6 +753,13 @@ internal object SoloLatinoWebTransport {
         null
     }
 
+    private fun isGlanceCloudflareChallenge(glance: JSONObject?): Boolean {
+        if (glance == null) return true
+        val title = glance.optString("t").lowercase()
+        val cf = glance.optBoolean("cf", false)
+        return cf || title.contains("just a moment") || title.contains("attention required")
+    }
+
     suspend fun getHtml(
         context: Context,
         url: String,
@@ -404,6 +767,7 @@ internal object SoloLatinoWebTransport {
         allowedHost: (String) -> Boolean = { SoloLatinoMarkup.isSiteUrl(it) },
         overrideUserAgent: String? = null,
         fetchSameOriginEndpoint: Boolean = false,
+        allowInteractivePrompt: Boolean = true,
     ): SoloLatinoWebHtmlResponse = slots.withPermit {
         loadSiteOrEndpoint(
             context = context,
@@ -412,6 +776,7 @@ internal object SoloLatinoWebTransport {
             allowedHost = allowedHost,
             overrideUserAgent = overrideUserAgent,
             fetchSameOriginEndpoint = fetchSameOriginEndpoint,
+            allowInteractivePrompt = allowInteractivePrompt,
         )
     }
 
@@ -440,12 +805,14 @@ internal object SoloLatinoWebTransport {
         allowedHost: (String) -> Boolean,
         overrideUserAgent: String?,
         fetchSameOriginEndpoint: Boolean,
+        allowInteractivePrompt: Boolean,
     ): SoloLatinoWebHtmlResponse = suspendCancellableCoroutine { continuation ->
         val handler = Handler(Looper.getMainLooper())
         val finished = AtomicBoolean(false)
-        val webViewRef = AtomicReference<WebView?>(null)
+        val containerRef = AtomicReference<WebViewContainer?>(null)
+        val dialogRef = AtomicReference<AlertDialog?>(null)
         var httpStatus = 200
-        var fetchStarted = false
+        var extractionStarted = false
         var generation = 0
         var resolvedUa = overrideUserAgent.orEmpty()
         var fallbackDomText = ""
@@ -453,6 +820,9 @@ internal object SoloLatinoWebTransport {
         var lastDiag = "init"
         val blockedHosts = LinkedHashSet<String>()
         var lastConsoleErr = ""
+        var cfTicks = 0
+        var tapsSent = 0
+        var promotedInteractive = false
 
         val initialLoadUrl = if (fetchSameOriginEndpoint && referer.startsWith("http", ignoreCase = true) && allowedHost(referer)) {
             referer
@@ -464,15 +834,16 @@ internal object SoloLatinoWebTransport {
 
         fun finish(result: Result<SoloLatinoWebHtmlResponse>?) {
             if (!finished.compareAndSet(false, true)) return
-            handler.removeCallbacksAndMessages(null)
+            val containerToDestroy = containerRef.getAndSet(null)
+            val dlgToDismiss = dialogRef.getAndSet(null)
+            handler.post {
+                handler.removeCallbacksAndMessages(null)
+                runCatching { CookieManager.getInstance().flush() }
+                destroyWebViewSafely(containerToDestroy?.view, containerToDestroy?.hostFrame, dlgToDismiss)
+            }
             val enriched = result?.map { res ->
                 val cmCookie = runCatching { CookieManager.getInstance().getCookie(res.url).orEmpty() }.getOrDefault("")
                 res.copy(cookieHeader = cmCookie.ifBlank { res.cookieHeader })
-            }
-            val viewToDestroy = webViewRef.getAndSet(null)
-            handler.post {
-                runCatching { CookieManager.getInstance().flush() }
-                destroyWebViewSafely(viewToDestroy)
             }
             if (enriched != null && continuation.isActive) {
                 runCatching {
@@ -484,10 +855,10 @@ internal object SoloLatinoWebTransport {
             }
         }
 
-        lateinit var poll: Runnable
-        poll = Runnable {
+        lateinit var pollFetch: Runnable
+        pollFetch = Runnable {
             if (finished.get()) return@Runnable
-            val view = webViewRef.get() ?: return@Runnable
+            val view = containerRef.get()?.view ?: return@Runnable
             runCatching {
                 view.evaluateJavascript("window.__slFetchResult || null") { raw ->
                     if (finished.get()) return@evaluateJavascript
@@ -511,11 +882,11 @@ internal object SoloLatinoWebTransport {
                             finish(Result.success(SoloLatinoWebHtmlResponse(code, resUrl, fetchedText, "", resolvedUa, offsetVal)))
                         }
                     } else {
-                        handler.postDelayed(poll, 200L)
+                        handler.postDelayed(pollFetch, 200L)
                     }
                 }
             }.onFailure {
-                if (!finished.get()) handler.postDelayed(poll, 220L)
+                if (!finished.get()) handler.postDelayed(pollFetch, 250L)
             }
         }
 
@@ -529,21 +900,158 @@ internal object SoloLatinoWebTransport {
         handler.post {
             if (finished.get()) return@post
             try {
-                val appCtx = context.applicationContext ?: context
-                val view = WebView(appCtx)
-                webViewRef.set(view)
-                configureWebView(view, overrideUserAgent, blockImages = true) { err ->
+                val container = createConfiguredWebView(context, overrideUserAgent) { err ->
                     lastConsoleErr = err
                 }
+                containerRef.set(container)
+                val view = container.view
                 resolvedUa = runCatching { view.settings.userAgentString }.getOrDefault(overrideUserAgent.orEmpty())
+
+                fun readClearedPageAndFinish(expectedGen: Int) {
+                    if (finished.get() || generation != expectedGen || extractionStarted) return
+                    extractionStarted = true
+                    val inspectFull = "JSON.stringify({url:location.href,ready:document.readyState,offsetMs:(typeof window._slOff==='number'?window._slOff:null),text:(document.documentElement?document.documentElement.outerHTML.slice(0,${MAX_BODY_CHARS + 1}):'')})"
+                    runCatching {
+                        view.evaluateJavascript(inspectFull) { raw ->
+                            if (finished.get() || generation != expectedGen) return@evaluateJavascript
+                            val page = parseJsonObject(raw)
+                            if (page == null) {
+                                extractionStarted = false
+                                handler.postDelayed({ glanceCheck(expectedGen) }, 300L)
+                                return@evaluateJavascript
+                            }
+                            val pageUrl = page.optString("url").ifBlank { targetUrl }
+                            val pageText = page.optString("text")
+                            val readyState = page.optString("ready")
+                            val offsetVal = if (page.has("offsetMs") && !page.isNull("offsetMs")) page.optLong("offsetMs") else null
+                            lastDiag = "status=$httpStatus ready=$readyState url=${pageUrl.take(80)} len=${pageText.length}"
+
+                            if (SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(httpStatus, pageText)) {
+                                finish(Result.success(SoloLatinoWebHtmlResponse(403, pageUrl, pageText, "", resolvedUa, offsetVal)))
+                                return@evaluateJavascript
+                            }
+                            if (SoloLatinoSessionHelper.isChromiumErrorPage(pageText)) {
+                                finish(Result.success(SoloLatinoWebHtmlResponse(0, pageUrl, "", "", resolvedUa, offsetVal)))
+                                return@evaluateJavascript
+                            }
+                            if (SoloLatinoSessionHelper.looksLikeCloudflareChallenge(httpStatus, pageText)) {
+                                extractionStarted = false
+                                handler.postDelayed({ glanceCheck(expectedGen) }, 650L)
+                                return@evaluateJavascript
+                            }
+                            val onAllowedPage = allowedHost(pageUrl)
+                            if (httpStatus == 0 && !onAllowedPage) {
+                                finish(Result.failure(IllegalStateException("Error de red en WebView")))
+                                return@evaluateJavascript
+                            }
+                            val domLooksPopulated = !fetchSameOriginEndpoint &&
+                                onAllowedPage &&
+                                pageText.length >= 400 &&
+                                (!isEmbed69 || pageText.contains("dataLink")) &&
+                                (readyState == "complete" || pageText.contains("dataLink") || pageText.contains("data-player-token") || pageText.contains("class=\"card\"") || pageText.contains("ep-card"))
+                            if (domLooksPopulated) {
+                                if (promotedInteractive) lastInteractiveSuccessAtMs = System.currentTimeMillis()
+                                finish(Result.success(SoloLatinoWebHtmlResponse(200, pageUrl, pageText, "", resolvedUa, offsetVal)))
+                                return@evaluateJavascript
+                            }
+                            fallbackDomText = pageText
+                            fallbackDomUrl = pageUrl
+                            val quotedTarget = JSONObject.quote(targetUrl)
+                            val acceptHeader = if (fetchSameOriginEndpoint) {
+                                "application/json, text/html, */*"
+                            } else {
+                                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+                            }
+                            val xrwLine = if (fetchSameOriginEndpoint) "'X-Requested-With':'XMLHttpRequest'," else ""
+                            val js = """
+                                window.__slFetchResult=null;
+                                fetch($quotedTarget,{credentials:'same-origin',headers:{${xrwLine}'Accept':'$acceptHeader'}})
+                                  .then(async r=>{
+                                    const d=r.headers.get('date');
+                                    const offsetMs=d&&!isNaN(Date.parse(d))?(Date.parse(d)-Date.now()):null;
+                                    const t=await r.text();
+                                    window.__slFetchResult=JSON.stringify({status:r.status,url:r.url||$quotedTarget,text:t.slice(0,${MAX_BODY_CHARS + 1}),offsetMs});
+                                  })
+                                  .catch(()=>{
+                                    window.__slFetchResult=JSON.stringify({status:0,url:location.href,text:'',offsetMs:null});
+                                  });
+                            """.trimIndent()
+                            view.evaluateJavascript(js, null)
+                            handler.postDelayed(pollFetch, 180L)
+                        }
+                    }.onFailure {
+                        extractionStarted = false
+                        if (!finished.get()) handler.postDelayed({ glanceCheck(expectedGen) }, 500L)
+                    }
+                }
+
+                @Suppress("UNUSED_PARAMETER")
+                fun glanceCheck(expectedGen: Int) {
+                    if (finished.get() || generation != expectedGen || extractionStarted) return
+                    runCatching {
+                        view.evaluateJavascript(SILENT_GLANCE_JS) { raw ->
+                            if (finished.get() || generation != expectedGen || extractionStarted) return@evaluateJavascript
+                            val g = parseJsonObject(raw)
+                            if (g == null) {
+                                handler.postDelayed({ glanceCheck(expectedGen) }, 600L)
+                                return@evaluateJavascript
+                            }
+                            val href = g.optString("u")
+                            val title = g.optString("t")
+                            val ready = g.optString("r")
+                            val isCf = isGlanceCloudflareChallenge(g)
+                            lastDiag = "status=$httpStatus ready=$ready cf=$isCf title=${title.take(40)} url=${href.take(80)}"
+                            if (title.contains("Attention Required", ignoreCase = true) ||
+                                title.contains("Access denied", ignoreCase = true)
+                            ) {
+                                finish(Result.success(SoloLatinoWebHtmlResponse(403, href, title, "", resolvedUa, null)))
+                                return@evaluateJavascript
+                            }
+                            if (isCf || !href.startsWith("http", ignoreCase = true)) {
+                                cfTicks++
+                                if (cfTicks in listOf(8, 14, 21) && tapsSent < 3 && !promotedInteractive) {
+                                    dispatchTurnstileTap(container, tapsSent++)
+                                }
+                                if (cfTicks == 22 && !promotedInteractive && allowInteractivePrompt && canPromoteInteractivePrompt(context)) {
+                                    val dlg = promoteToInteractiveDialog(context, container) {
+                                        finish(Result.failure(IllegalStateException("Verificación cancelada por el usuario")))
+                                    }
+                                    if (dlg != null) {
+                                        promotedInteractive = true
+                                        dialogRef.set(dlg)
+                                        handler.removeCallbacks(timeoutTask)
+                                        handler.postDelayed(timeoutTask, INTERACTIVE_TIMEOUT_MS)
+                                    }
+                                }
+                                handler.postDelayed({ glanceCheck(expectedGen) }, 600L)
+                                return@evaluateJavascript
+                            }
+                            if (ready == "loading") {
+                                handler.postDelayed({ glanceCheck(expectedGen) }, 300L)
+                                return@evaluateJavascript
+                            }
+                            if (!allowedHost(href) && httpStatus == 0) {
+                                finish(Result.failure(IllegalStateException("Error de red en WebView")))
+                                return@evaluateJavascript
+                            }
+                            readClearedPageAndFinish(expectedGen)
+                        }
+                    }.onFailure {
+                        if (!finished.get()) handler.postDelayed({ glanceCheck(expectedGen) }, 600L)
+                    }
+                }
+
                 view.webViewClient = object : WebViewClient() {
                     override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                        finish(Result.failure(IllegalStateException("WebView renderer died cleanly")))
+                        finish(Result.failure(IllegalStateException("WebView renderer terminated cleanly")))
                         return true
                     }
 
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                        !allowedHost(request.url.toString())
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val dest = request.url.toString()
+                        val host = request.url.host.orEmpty()
+                        return !(allowedHost(dest) || isAllowedInfrastructureHost(host))
+                    }
 
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                         runCatching {
@@ -554,27 +1062,25 @@ internal object SoloLatinoWebTransport {
                                 return@runCatching null
                             }
                             if (isAdOrTrackerHost(host)) {
-                                return@runCatching blockedResourceResponse(request)
+                                return@runCatching emptyBlockedResponse()
                             }
                             val isInfra = scheme == "https" && isAllowedInfrastructureHost(host)
                             val allowed = allowedHost(uri.toString()) || isInfra
                             if (!allowed) {
                                 if (host.isNotBlank()) synchronized(blockedHosts) { if (blockedHosts.size < 12) blockedHosts.add(host) }
-                                return@runCatching blockedResourceResponse(request)
+                                return@runCatching emptyBlockedResponse()
                             }
-                            if (!isInfra && !request.isForMainFrame && isHeavyStaticAsset(request)) {
-                                return@runCatching blockedResourceResponse(request)
+                            if (!isInfra && !request.isForMainFrame && isHeavyVideoMedia(request)) {
+                                return@runCatching emptyBlockedResponse()
                             }
                             null
-                        }.getOrElse { blockedResourceResponse(request) }
+                        }.getOrElse { emptyBlockedResponse() }
 
                     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                         httpStatus = 200
-                        fetchStarted = false
+                        extractionStarted = false
                         val gen = ++generation
-                        if (!fetchSameOriginEndpoint) {
-                            handler.postDelayed({ checkReady(view, url, gen) }, 1400L)
-                        }
+                        handler.postDelayed({ glanceCheck(gen) }, 1600L)
                     }
 
                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
@@ -595,92 +1101,8 @@ internal object SoloLatinoWebTransport {
                     }
 
                     override fun onPageFinished(view: WebView, url: String) {
-                        checkReady(view, url, generation)
-                    }
-
-                    private fun checkReady(view: WebView, url: String, expectedGen: Int) {
-                        if (finished.get() || generation != expectedGen) return
-                        val inspect = "JSON.stringify({url:location.href,ready:document.readyState,title:document.title||'',body:(document.body?document.body.innerText:'').slice(0,120),offsetMs:(typeof window._slOff==='number'?window._slOff:null),text:(document.documentElement?document.documentElement.outerHTML.slice(0,${MAX_BODY_CHARS + 1}):'')})"
-                        runCatching {
-                            view.evaluateJavascript(inspect) { raw ->
-                                if (finished.get() || generation != expectedGen) return@evaluateJavascript
-                                val page = parseJsonObject(raw) ?: run {
-                                    handler.postDelayed({ checkReady(view, url, expectedGen) }, 220L)
-                                    return@evaluateJavascript
-                                }
-                                val pageUrl = page.optString("url").ifBlank { url }
-                                val pageText = page.optString("text")
-                                val readyState = page.optString("ready")
-                                val title = page.optString("title")
-                                val bodySample = page.optString("body").replace(Regex("\\s+"), " ").trim()
-                                val offsetVal = if (page.has("offsetMs") && !page.isNull("offsetMs")) page.optLong("offsetMs") else null
-                                val isCf = SoloLatinoSessionHelper.looksLikeCloudflareChallenge(httpStatus, pageText)
-                                lastDiag = "status=$httpStatus ready=$readyState cf=$isCf title=${title.take(40)} body=${bodySample.take(80)} url=${pageUrl.take(80)} len=${pageText.length}"
-                                if (SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(httpStatus, pageText)) {
-                                    finish(Result.success(SoloLatinoWebHtmlResponse(403, pageUrl, pageText, "", resolvedUa, offsetVal)))
-                                    return@evaluateJavascript
-                                }
-                                if (SoloLatinoSessionHelper.isChromiumErrorPage(pageText)) {
-                                    finish(Result.success(SoloLatinoWebHtmlResponse(0, pageUrl, "", "", resolvedUa, offsetVal)))
-                                    return@evaluateJavascript
-                                }
-                                if (isCf) {
-                                    handler.postDelayed({ checkReady(view, url, expectedGen) }, 350L)
-                                    return@evaluateJavascript
-                                }
-                                val onAllowedPage = allowedHost(pageUrl)
-                                if (httpStatus == 0 && !onAllowedPage) {
-                                    finish(Result.failure(IllegalStateException("Error de red en WebView")))
-                                    return@evaluateJavascript
-                                }
-                                val domLooksPopulated = !fetchSameOriginEndpoint &&
-                                    onAllowedPage &&
-                                    pageText.length >= 400 &&
-                                    (!isEmbed69 || pageText.contains("dataLink")) &&
-                                    (readyState == "complete" || pageText.contains("dataLink") || pageText.contains("data-player-token") || pageText.contains("class=\"card\""))
-                                if (domLooksPopulated) {
-                                    finish(Result.success(SoloLatinoWebHtmlResponse(200, pageUrl, pageText, "", resolvedUa, offsetVal)))
-                                    return@evaluateJavascript
-                                }
-                                val stoppedHeadPage = !fetchSameOriginEndpoint && onAllowedPage &&
-                                    (pageText.contains("window.stop", ignoreCase = true) ||
-                                        pageText.contains("dataLink") ||
-                                        (isEmbed69 && pageText.length < 200 && readyState != "loading"))
-                                if (!fetchSameOriginEndpoint && readyState != "complete" && !stoppedHeadPage) {
-                                    handler.postDelayed({ checkReady(view, url, expectedGen) }, 220L)
-                                    return@evaluateJavascript
-                                }
-                                if (!fetchStarted) {
-                                    fetchStarted = true
-                                    fallbackDomText = pageText
-                                    fallbackDomUrl = pageUrl
-                                    val quotedTarget = JSONObject.quote(targetUrl)
-                                    val acceptHeader = if (fetchSameOriginEndpoint) {
-                                        "application/json, text/html, */*"
-                                    } else {
-                                        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-                                    }
-                                    val xrwLine = if (fetchSameOriginEndpoint) "'X-Requested-With':'XMLHttpRequest'," else ""
-                                    val js = """
-                                        window.__slFetchResult=null;
-                                        fetch($quotedTarget,{credentials:'same-origin',headers:{${xrwLine}'Accept':'$acceptHeader'}})
-                                          .then(async r=>{
-                                            const d=r.headers.get('date');
-                                            const offsetMs=d&&!isNaN(Date.parse(d))?(Date.parse(d)-Date.now()):null;
-                                            const t=await r.text();
-                                            window.__slFetchResult=JSON.stringify({status:r.status,url:r.url||$quotedTarget,text:t.slice(0,${MAX_BODY_CHARS + 1}),offsetMs});
-                                          })
-                                          .catch(()=>{
-                                            window.__slFetchResult=JSON.stringify({status:0,url:location.href,text:'',offsetMs:null});
-                                          });
-                                    """.trimIndent()
-                                    view.evaluateJavascript(js, null)
-                                    handler.postDelayed(poll, 160L)
-                                }
-                            }
-                        }.onFailure {
-                            if (!finished.get()) handler.postDelayed({ checkReady(view, url, expectedGen) }, 220L)
-                        }
+                        val gen = generation
+                        handler.postDelayed({ glanceCheck(gen) }, 220L)
                     }
                 }
                 handler.postDelayed(timeoutTask, WEBVIEW_TIMEOUT_MS)
@@ -703,23 +1125,25 @@ internal object SoloLatinoWebTransport {
     ): SoloLatinoWebPlayersResponse = suspendCancellableCoroutine { continuation ->
         val handler = Handler(Looper.getMainLooper())
         val finished = AtomicBoolean(false)
-        val webViewRef = AtomicReference<WebView?>(null)
+        val containerRef = AtomicReference<WebViewContainer?>(null)
         var httpStatus = 200
         var resolveStarted = false
         var generation = 0
         var resolvedUa = overrideUserAgent.orEmpty()
+        var cfTicks = 0
+        var tapsSent = 0
 
         fun finish(result: Result<SoloLatinoWebPlayersResponse>?) {
             if (!finished.compareAndSet(false, true)) return
-            handler.removeCallbacksAndMessages(null)
+            val containerToDestroy = containerRef.getAndSet(null)
+            handler.post {
+                handler.removeCallbacksAndMessages(null)
+                runCatching { CookieManager.getInstance().flush() }
+                destroyWebViewSafely(containerToDestroy?.view, containerToDestroy?.hostFrame)
+            }
             val enriched = result?.map { res ->
                 val cmCookie = runCatching { CookieManager.getInstance().getCookie(pageUrl).orEmpty() }.getOrDefault("")
                 res.copy(cookieHeader = cmCookie.ifBlank { res.cookieHeader })
-            }
-            val viewToDestroy = webViewRef.getAndSet(null)
-            handler.post {
-                runCatching { CookieManager.getInstance().flush() }
-                destroyWebViewSafely(viewToDestroy)
             }
             if (enriched != null && continuation.isActive) {
                 runCatching {
@@ -734,7 +1158,7 @@ internal object SoloLatinoWebTransport {
         lateinit var poll: Runnable
         poll = Runnable {
             if (finished.get()) return@Runnable
-            val view = webViewRef.get() ?: return@Runnable
+            val view = containerRef.get()?.view ?: return@Runnable
             runCatching {
                 view.evaluateJavascript("window.__slPlayerResolveOut || null") { raw ->
                     if (finished.get()) return@evaluateJavascript
@@ -781,19 +1205,164 @@ internal object SoloLatinoWebTransport {
         handler.post {
             if (finished.get()) return@post
             try {
-                val appCtx = context.applicationContext ?: context
-                val view = WebView(appCtx)
-                webViewRef.set(view)
-                configureWebView(view, overrideUserAgent, blockImages = true)
+                val container = createConfiguredWebView(context, overrideUserAgent)
+                containerRef.set(container)
+                val view = container.view
                 resolvedUa = runCatching { view.settings.userAgentString }.getOrDefault(overrideUserAgent.orEmpty())
+
+                fun checkGlanceAndResolve(expectedGen: Int) {
+                    if (finished.get() || generation != expectedGen || resolveStarted) return
+                    runCatching {
+                        view.evaluateJavascript(SILENT_GLANCE_JS) { raw ->
+                            if (finished.get() || generation != expectedGen || resolveStarted) return@evaluateJavascript
+                            val g = parseJsonObject(raw)
+                            if (g == null) {
+                                handler.postDelayed({ checkGlanceAndResolve(expectedGen) }, 500L)
+                                return@evaluateJavascript
+                            }
+                            val href = g.optString("u")
+                            val ready = g.optString("r")
+                            val isCf = isGlanceCloudflareChallenge(g)
+                            if (isCf || !href.startsWith("http", ignoreCase = true)) {
+                                cfTicks++
+                                if (cfTicks in listOf(8, 14, 21) && tapsSent < 3) {
+                                    dispatchTurnstileTap(container, tapsSent++)
+                                }
+                                handler.postDelayed({ checkGlanceAndResolve(expectedGen) }, 600L)
+                                return@evaluateJavascript
+                            }
+                            if (httpStatus == 0) {
+                                finish(Result.failure(IllegalStateException("Error de red resolviendo reproductores")))
+                                return@evaluateJavascript
+                            }
+                            if (ready == "loading") {
+                                handler.postDelayed({ checkGlanceAndResolve(expectedGen) }, 250L)
+                                return@evaluateJavascript
+                            }
+                            if (!resolveStarted) {
+                                resolveStarted = true
+                                val secretQuoted = JSONObject.quote(SoloLatinoMarkup.RENDER_SHIELD_SECRET)
+                                val js = """
+                                    (async () => {
+                                      window.__slPlayerResolveOut = null;
+                                      const getCookie = (n) => {
+                                        const m = document.cookie.match(new RegExp('(?:^|; )' + n + '=([^;]*)'));
+                                        return m ? decodeURIComponent(m[1]) : '';
+                                      };
+                                      let offsetMs = typeof window._slOff === 'number' ? window._slOff : 0;
+                                      try {
+                                        const cr = await fetch('/sanctum/csrf-cookie', { credentials: 'same-origin' });
+                                        const dh = cr.headers.get('date');
+                                        if (dh && !isNaN(Date.parse(dh))) offsetMs = Date.parse(dh) - Date.now();
+                                      } catch (_) {}
+                                      const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+                                      async function shield(token) {
+                                        const slot = Math.floor((Date.now() + offsetMs) / 60000);
+                                        const data = new TextEncoder().encode(token + ':' + slot + ':' + $secretQuoted);
+                                        const digest = await crypto.subtle.digest('SHA-256', data);
+                                        return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+                                      }
+                                      async function postToken(endpoint, token) {
+                                        try {
+                                          const sh = await shield(token);
+                                          const xsrf = getCookie('XSRF-TOKEN');
+                                          const h = {
+                                            'Content-Type': 'application/json',
+                                            'Accept': 'application/json',
+                                            'X-Requested-With': 'XMLHttpRequest',
+                                            'X-SL-Render': sh
+                                          };
+                                          if (xsrf) {
+                                            h['X-XSRF-TOKEN'] = xsrf;
+                                          } else if (csrf) {
+                                            h['X-CSRF-TOKEN'] = csrf;
+                                          }
+                                          const r = await fetch(endpoint, {
+                                            method: 'POST',
+                                            credentials: 'same-origin',
+                                            headers: h,
+                                            body: JSON.stringify({ t: token })
+                                          });
+                                          if (r.status === 419) {
+                                            await fetch('/sanctum/csrf-cookie', { credentials: 'same-origin' }).catch(() => null);
+                                            const freshXsrf = getCookie('XSRF-TOKEN');
+                                            if (freshXsrf) {
+                                              delete h['X-CSRF-TOKEN'];
+                                              h['X-XSRF-TOKEN'] = freshXsrf;
+                                              const r2 = await fetch(endpoint, {
+                                                method: 'POST',
+                                                credentials: 'same-origin',
+                                                headers: h,
+                                                body: JSON.stringify({ t: token })
+                                              });
+                                              if (r2.ok) return await r2.json();
+                                            }
+                                            return null;
+                                          }
+                                          if (!r.ok) return null;
+                                          return await r.json();
+                                        } catch (_) {
+                                          return null;
+                                        }
+                                      }
+                                      const langLabels = {};
+                                      document.querySelectorAll('[data-lang-tab]').forEach(el => {
+                                        const k = (el.getAttribute('data-lang-tab') || '').trim();
+                                        const v = (el.textContent || '').trim();
+                                        if (k && v) langLabels[k] = v;
+                                      });
+                                      const btns = Array.from(document.querySelectorAll('button[data-player-token], [data-player-token]'));
+                                      const seen = new Set();
+                                      const jobs = [];
+                                      for (const btn of btns) {
+                                        const tok = (btn.getAttribute('data-player-token') || '').trim();
+                                        const preUrl = (btn.getAttribute('data-resolved-url') || '').trim();
+                                        const preType = (btn.getAttribute('data-resolved-type') || '').trim();
+                                        if (!tok && !preUrl) continue;
+                                        const key = tok || ('u:' + preUrl);
+                                        if (seen.has(key)) continue;
+                                        seen.add(key);
+                                        const grp = btn.closest('[data-lang-group]');
+                                        const langKey = grp ? (grp.getAttribute('data-lang-group') || '').trim() : (btn.getAttribute('data-lang') || 'lat');
+                                        const lang = langLabels[langKey] || langKey || 'Latino';
+                                        const label = (btn.textContent || '').trim().replace(/\s+/g, ' ') || 'Servidor';
+                                        jobs.push((async () => {
+                                          if (preUrl && preUrl.startsWith('http')) {
+                                            return { lang, label, token: tok, url: preUrl, type: preType || 'iframe' };
+                                          }
+                                          const res = tok ? await postToken('/api/player-url', tok) : null;
+                                          return { lang, label, token: tok, url: res ? res.url : null, type: res ? res.type : null };
+                                        })());
+                                      }
+                                      const pf = document.querySelector('#player-frame');
+                                      const lazyTok = pf ? (pf.getAttribute('data-lazy-embed') || '').trim() : '';
+                                      const [buttons, lazy] = await Promise.all([
+                                        Promise.all(jobs),
+                                        lazyTok ? postToken('/api/player-embed', lazyTok) : Promise.resolve(null)
+                                      ]);
+                                      window.__slPlayerResolveOut = JSON.stringify({ offsetMs, buttons, lazy });
+                                    })();
+                                """.trimIndent()
+                                view.evaluateJavascript(js, null)
+                                handler.postDelayed(poll, 240L)
+                            }
+                        }
+                    }.onFailure {
+                        if (!finished.get()) handler.postDelayed({ checkGlanceAndResolve(expectedGen) }, 500L)
+                    }
+                }
+
                 view.webViewClient = object : WebViewClient() {
                     override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                         finish(Result.failure(IllegalStateException("WebView renderer died cleanly")))
                         return true
                     }
 
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                        !SoloLatinoMarkup.isSiteUrl(request.url.toString())
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val dest = request.url.toString()
+                        val host = request.url.host.orEmpty()
+                        return !(SoloLatinoMarkup.isSiteUrl(dest) || isAllowedInfrastructureHost(host))
+                    }
 
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                         runCatching {
@@ -801,20 +1370,21 @@ internal object SoloLatinoWebTransport {
                             val scheme = uri.scheme?.lowercase().orEmpty()
                             val host = uri.host.orEmpty()
                             if (scheme in listOf("blob", "data", "about")) return@runCatching null
-                            if (isAdOrTrackerHost(host)) return@runCatching blockedResourceResponse(request)
+                            if (isAdOrTrackerHost(host)) return@runCatching emptyBlockedResponse()
                             val isInfra = scheme == "https" && isAllowedInfrastructureHost(host)
                             val allowed = SoloLatinoMarkup.isSiteUrl(uri.toString()) || isInfra
-                            if (!allowed) return@runCatching blockedResourceResponse(request)
-                            if (!isInfra && !request.isForMainFrame && isHeavyStaticAsset(request)) {
-                                return@runCatching blockedResourceResponse(request)
+                            if (!allowed) return@runCatching emptyBlockedResponse()
+                            if (!isInfra && !request.isForMainFrame && isHeavyVideoMedia(request)) {
+                                return@runCatching emptyBlockedResponse()
                             }
                             null
-                        }.getOrElse { blockedResourceResponse(request) }
+                        }.getOrElse { emptyBlockedResponse() }
 
                     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                         httpStatus = 200
                         resolveStarted = false
-                        generation++
+                        val gen = ++generation
+                        handler.postDelayed({ checkGlanceAndResolve(gen) }, 1600L)
                     }
 
                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
@@ -826,144 +1396,8 @@ internal object SoloLatinoWebTransport {
                     }
 
                     override fun onPageFinished(view: WebView, url: String) {
-                        checkReady(view, url, generation)
-                    }
-
-                    private fun checkReady(view: WebView, url: String, expectedGen: Int) {
-                        if (finished.get() || generation != expectedGen) return
-                        val inspect = "JSON.stringify({ready:document.readyState,text:(document.documentElement?document.documentElement.outerHTML.slice(0,20000):''),hasPlayer:Boolean(document.querySelector('button[data-player-token],#player-frame'))})"
-                        runCatching {
-                            view.evaluateJavascript(inspect) { raw ->
-                                if (finished.get() || generation != expectedGen) return@evaluateJavascript
-                                val page = parseJsonObject(raw) ?: run {
-                                    handler.postDelayed({ checkReady(view, url, expectedGen) }, 220L)
-                                    return@evaluateJavascript
-                                }
-                                val pageText = page.optString("text")
-                                val readyState = page.optString("ready")
-                                if (SoloLatinoSessionHelper.looksLikeCloudflareChallenge(httpStatus, pageText)) {
-                                    handler.postDelayed({ checkReady(view, url, expectedGen) }, 350L)
-                                    return@evaluateJavascript
-                                }
-                                if (httpStatus == 0) {
-                                    finish(Result.failure(IllegalStateException("Error de red resolviendo reproductores")))
-                                    return@evaluateJavascript
-                                }
-                                if (readyState != "complete" && !page.optBoolean("hasPlayer")) {
-                                    handler.postDelayed({ checkReady(view, url, expectedGen) }, 200L)
-                                    return@evaluateJavascript
-                                }
-                                if (!resolveStarted) {
-                                    resolveStarted = true
-                                    val secretQuoted = JSONObject.quote(SoloLatinoMarkup.RENDER_SHIELD_SECRET)
-                                    val js = """
-                                        (async () => {
-                                          window.__slPlayerResolveOut = null;
-                                          const getCookie = (n) => {
-                                            const m = document.cookie.match(new RegExp('(?:^|; )' + n + '=([^;]*)'));
-                                            return m ? decodeURIComponent(m[1]) : '';
-                                          };
-                                          let offsetMs = typeof window._slOff === 'number' ? window._slOff : 0;
-                                          try {
-                                            const cr = await fetch('/sanctum/csrf-cookie', { credentials: 'same-origin' });
-                                            const dh = cr.headers.get('date');
-                                            if (dh && !isNaN(Date.parse(dh))) offsetMs = Date.parse(dh) - Date.now();
-                                          } catch (_) {}
-                                          const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
-                                          async function shield(token) {
-                                            const slot = Math.floor((Date.now() + offsetMs) / 60000);
-                                            const data = new TextEncoder().encode(token + ':' + slot + ':' + $secretQuoted);
-                                            const digest = await crypto.subtle.digest('SHA-256', data);
-                                            return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
-                                          }
-                                          async function postToken(endpoint, token) {
-                                            try {
-                                              const sh = await shield(token);
-                                              const xsrf = getCookie('XSRF-TOKEN');
-                                              const h = {
-                                                'Content-Type': 'application/json',
-                                                'Accept': 'application/json',
-                                                'X-Requested-With': 'XMLHttpRequest',
-                                                'X-SL-Render': sh
-                                              };
-                                              if (xsrf) {
-                                                h['X-XSRF-TOKEN'] = xsrf;
-                                              } else if (csrf) {
-                                                h['X-CSRF-TOKEN'] = csrf;
-                                              }
-                                              const r = await fetch(endpoint, {
-                                                method: 'POST',
-                                                credentials: 'same-origin',
-                                                headers: h,
-                                                body: JSON.stringify({ t: token })
-                                              });
-                                              if (r.status === 419) {
-                                                await fetch('/sanctum/csrf-cookie', { credentials: 'same-origin' }).catch(() => null);
-                                                const freshXsrf = getCookie('XSRF-TOKEN');
-                                                if (freshXsrf) {
-                                                  delete h['X-CSRF-TOKEN'];
-                                                  h['X-XSRF-TOKEN'] = freshXsrf;
-                                                  const r2 = await fetch(endpoint, {
-                                                    method: 'POST',
-                                                    credentials: 'same-origin',
-                                                    headers: h,
-                                                    body: JSON.stringify({ t: token })
-                                                  });
-                                                  if (r2.ok) return await r2.json();
-                                                }
-                                                return null;
-                                              }
-                                              if (!r.ok) return null;
-                                              return await r.json();
-                                            } catch (_) {
-                                              return null;
-                                            }
-                                          }
-                                          const langLabels = {};
-                                          document.querySelectorAll('[data-lang-tab]').forEach(el => {
-                                            const k = (el.getAttribute('data-lang-tab') || '').trim();
-                                            const v = (el.textContent || '').trim();
-                                            if (k && v) langLabels[k] = v;
-                                          });
-                                          const btns = Array.from(document.querySelectorAll('button[data-player-token], [data-player-token]'));
-                                          const seen = new Set();
-                                          const jobs = [];
-                                          for (const btn of btns) {
-                                            const tok = (btn.getAttribute('data-player-token') || '').trim();
-                                            const preUrl = (btn.getAttribute('data-resolved-url') || '').trim();
-                                            const preType = (btn.getAttribute('data-resolved-type') || '').trim();
-                                            if (!tok && !preUrl) continue;
-                                            const key = tok || ('u:' + preUrl);
-                                            if (seen.has(key)) continue;
-                                            seen.add(key);
-                                            const grp = btn.closest('[data-lang-group]');
-                                            const langKey = grp ? (grp.getAttribute('data-lang-group') || '').trim() : (btn.getAttribute('data-lang') || 'lat');
-                                            const lang = langLabels[langKey] || langKey || 'Latino';
-                                            const label = (btn.textContent || '').trim().replace(/\s+/g, ' ') || 'Servidor';
-                                            jobs.push((async () => {
-                                              if (preUrl && preUrl.startsWith('http')) {
-                                                return { lang, label, token: tok, url: preUrl, type: preType || 'iframe' };
-                                              }
-                                              const res = tok ? await postToken('/api/player-url', tok) : null;
-                                              return { lang, label, token: tok, url: res ? res.url : null, type: res ? res.type : null };
-                                            })());
-                                          }
-                                          const pf = document.querySelector('#player-frame');
-                                          const lazyTok = pf ? (pf.getAttribute('data-lazy-embed') || '').trim() : '';
-                                          const [buttons, lazy] = await Promise.all([
-                                            Promise.all(jobs),
-                                            lazyTok ? postToken('/api/player-embed', lazyTok) : Promise.resolve(null)
-                                          ]);
-                                          window.__slPlayerResolveOut = JSON.stringify({ offsetMs, buttons, lazy });
-                                        })();
-                                    """.trimIndent()
-                                    view.evaluateJavascript(js, null)
-                                    handler.postDelayed(poll, 240L)
-                                }
-                            }
-                        }.onFailure {
-                            if (!finished.get()) handler.postDelayed({ checkReady(view, url, expectedGen) }, 220L)
-                        }
+                        val gen = generation
+                        handler.postDelayed({ checkGlanceAndResolve(gen) }, 220L)
                     }
                 }
                 handler.postDelayed(timeoutTask, WEBVIEW_TIMEOUT_MS)
@@ -988,15 +1422,22 @@ internal object SoloLatinoWebTransport {
     ): SoloLatinoWebPshProbeResult = suspendCancellableCoroutine { continuation ->
         val handler = Handler(Looper.getMainLooper())
         val finished = AtomicBoolean(false)
-        val webViewRef = AtomicReference<WebView?>(null)
+        val containerRef = AtomicReference<WebViewContainer?>(null)
         var httpStatus = 200
         var resolveStarted = false
         var generation = 0
         var resolvedUa = overrideUserAgent.orEmpty()
+        var cfTicks = 0
+        var tapsSent = 0
 
         fun finish(result: Result<SoloLatinoWebPshProbeResult>?) {
             if (!finished.compareAndSet(false, true)) return
-            handler.removeCallbacksAndMessages(null)
+            val containerToDestroy = containerRef.getAndSet(null)
+            handler.post {
+                handler.removeCallbacksAndMessages(null)
+                runCatching { CookieManager.getInstance().flush() }
+                destroyWebViewSafely(containerToDestroy?.view, containerToDestroy?.hostFrame)
+            }
             val enriched = result?.map { probe ->
                 val cmCookie = runCatching { CookieManager.getInstance().getCookie(embedUrl).orEmpty() }.getOrDefault("")
                 val ua = probe.userAgent.ifBlank { resolvedUa }
@@ -1011,11 +1452,6 @@ internal object SoloLatinoWebTransport {
                     },
                 )
             }
-            val viewToDestroy = webViewRef.getAndSet(null)
-            handler.post {
-                runCatching { CookieManager.getInstance().flush() }
-                destroyWebViewSafely(viewToDestroy)
-            }
             if (enriched != null && continuation.isActive) {
                 runCatching {
                     enriched.fold(
@@ -1029,7 +1465,6 @@ internal object SoloLatinoWebTransport {
         val timeoutTask = Runnable {
             val cmCookie = runCatching { CookieManager.getInstance().getCookie(embedUrl).orEmpty() }.getOrDefault("")
             if (cmCookie.isNotBlank()) {
-                // Return fresh cookies + UA even on WebView sub-timeout so Kotlin HTTP can retry immediately
                 finish(Result.success(SoloLatinoWebPshProbeResult(null, emptyList(), emptyList(), cmCookie, resolvedUa)))
             } else {
                 finish(Result.failure(IllegalStateException("WebView agotó el tiempo en player.pelisserieshoy.com")))
@@ -1040,18 +1475,17 @@ internal object SoloLatinoWebTransport {
         handler.post {
             if (finished.get()) return@post
             try {
-                val appCtx = context.applicationContext ?: context
-                val view = WebView(appCtx)
-                webViewRef.set(view)
-                configureWebView(view, overrideUserAgent, blockImages = true)
+                val container = createConfiguredWebView(context, overrideUserAgent)
+                containerRef.set(container)
+                val view = container.view
                 resolvedUa = runCatching { view.settings.userAgentString }.getOrDefault(overrideUserAgent.orEmpty())
 
-                lateinit var checkReadyFn: (WebView, String, Int) -> Unit
+                lateinit var checkGlanceFn: (Int) -> Unit
 
                 lateinit var poll: Runnable
                 poll = Runnable {
                     if (finished.get()) return@Runnable
-                    val currentView = webViewRef.get() ?: return@Runnable
+                    val currentView = containerRef.get()?.view ?: return@Runnable
                     runCatching {
                         currentView.evaluateJavascript("JSON.stringify({out:window.__slPshOut||null,retry:Boolean(window.__slPshRetry)})") { raw ->
                             if (finished.get()) return@evaluateJavascript
@@ -1062,7 +1496,7 @@ internal object SoloLatinoWebTransport {
                             }
                             if (wrapper.optBoolean("retry")) {
                                 resolveStarted = false
-                                handler.postDelayed({ checkReadyFn(currentView, embedUrl, generation) }, 450L)
+                                handler.postDelayed({ checkGlanceFn(generation) }, 500L)
                                 return@evaluateJavascript
                             }
                             val outStr = wrapper.optString("out", "").takeIf { it.isNotBlank() && it != "null" }
@@ -1133,39 +1567,31 @@ internal object SoloLatinoWebTransport {
                 val defaultAoOrigin = SoloLatinoMarkup.originFromUrl(referer, SoloLatinoMarkup.MAIN_URL)
                 val quotedDefaultAo = JSONObject.quote(defaultAoOrigin)
 
-                checkReadyFn = { targetView: WebView, url: String, expectedGen: Int ->
+                checkGlanceFn = { expectedGen: Int ->
                     if (!finished.get() && generation == expectedGen && !resolveStarted) {
-                        val inspect = "JSON.stringify({url:location.href,ready:document.readyState,text:(document.documentElement?document.documentElement.outerHTML.slice(0,25000):''),hasInit:typeof _t!=='undefined'&&typeof _qk!=='undefined'})"
                         runCatching {
-                            targetView.evaluateJavascript(inspect) { raw ->
+                            view.evaluateJavascript(SILENT_GLANCE_JS) { raw ->
                                 if (finished.get() || generation != expectedGen || resolveStarted) return@evaluateJavascript
-                                val page = parseJsonObject(raw) ?: run {
-                                    handler.postDelayed({ checkReadyFn(targetView, url, expectedGen) }, 220L)
+                                val g = parseJsonObject(raw)
+                                if (g == null) {
+                                    handler.postDelayed({ checkGlanceFn(expectedGen) }, 500L)
                                     return@evaluateJavascript
                                 }
-                                val pageText = page.optString("text")
-                                val pageUrl = page.optString("url").ifBlank { url }
-                                if (!SoloLatinoMarkup.isPelisSeriesHoyUrl(pageUrl)) {
-                                    handler.postDelayed({ checkReadyFn(targetView, url, expectedGen) }, 250L)
-                                    return@evaluateJavascript
-                                }
-                                if (SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(httpStatus, pageText)) {
+                                val pageUrl = g.optString("u")
+                                val title = g.optString("t")
+                                val isCf = isGlanceCloudflareChallenge(g)
+                                if (title.contains("Attention Required", ignoreCase = true) ||
+                                    title.contains("Access denied", ignoreCase = true)
+                                ) {
                                     finish(Result.success(SoloLatinoWebPshProbeResult(null, emptyList(), emptyList(), "", resolvedUa)))
                                     return@evaluateJavascript
                                 }
-                                if (SoloLatinoSessionHelper.looksLikeCloudflareChallenge(httpStatus, pageText)) {
-                                    handler.postDelayed({ checkReadyFn(targetView, url, expectedGen) }, 350L)
-                                    return@evaluateJavascript
-                                }
-                                val readyState = page.optString("ready")
-                                val canProceed = page.optBoolean("hasInit") ||
-                                    readyState == "complete" ||
-                                    pageText.contains("__embedBlocked") ||
-                                    pageText.contains("window.location.replace") ||
-                                    pageText.contains("window.stop") ||
-                                    (readyState == "interactive" && pageText.contains("<script", ignoreCase = true))
-                                if (!canProceed) {
-                                    handler.postDelayed({ checkReadyFn(targetView, url, expectedGen) }, 200L)
+                                if (isCf || !SoloLatinoMarkup.isPelisSeriesHoyUrl(pageUrl)) {
+                                    cfTicks++
+                                    if (cfTicks in listOf(8, 14, 21) && tapsSent < 3) {
+                                        dispatchTurnstileTap(container, tapsSent++)
+                                    }
+                                    handler.postDelayed({ checkGlanceFn(expectedGen) }, 600L)
                                     return@evaluateJavascript
                                 }
                                 if (!resolveStarted) {
@@ -1179,6 +1605,9 @@ internal object SoloLatinoWebTransport {
                                             if (!html) return null;
                                             if (html.indexOf('_cf_chl_opt') !== -1 || html.indexOf('Just a moment') !== -1) {
                                               return { challenge: true };
+                                            }
+                                            if (html.indexOf('error code: 1005') !== -1 || html.indexOf('error code: 1020') !== -1) {
+                                              return { blocked: true };
                                             }
                                             const mT = html.match(/\b(?:var|let|const)?\s*_t\s*=\s*['"]([^'"]+)['"]/);
                                             const mQc = html.match(/\b(?:var|let|const)?\s*_qc\s*=\s*['"]([^'"]+)['"]/);
@@ -1209,6 +1638,10 @@ internal object SoloLatinoWebTransport {
                                           let qsrc = (typeof _qsrc !== 'undefined' && _qsrc) ? _qsrc : '';
                                           if (!tok || !qc || !qk || qk.length < 4) {
                                             const domParsed = extractInitFromHtml(document.documentElement ? document.documentElement.outerHTML : '');
+                                            if (domParsed && domParsed.blocked) {
+                                              window.__slPshOut = JSON.stringify({ init: null, list: [], servers: [] });
+                                              return;
+                                            }
                                             if (domParsed && !domParsed.challenge) {
                                               tok = domParsed.t;
                                               qc = domParsed.qc;
@@ -1230,6 +1663,10 @@ internal object SoloLatinoWebTransport {
                                                 x.send();
                                               });
                                               const parsed = extractInitFromHtml(html);
+                                              if (parsed && parsed.blocked) {
+                                                window.__slPshOut = JSON.stringify({ init: null, list: [], servers: [] });
+                                                return;
+                                              }
                                               if (parsed && parsed.challenge) {
                                                 window.__slPshRetry = true;
                                                 return;
@@ -1303,11 +1740,9 @@ internal object SoloLatinoWebTransport {
                                                 }
                                               }
                                             }
-                                            // Resolve up to top 3 servers inside a bounded 8.5s window inside WebView;
-                                            // remaining servers + busy retries are handled by Kotlin HTTP without discarding anything.
                                             const deadline = Date.now() + 8500;
                                             const resolved = [];
-                                            for (let idx = 0; idx < flat.length && idx < 3 && Date.now() < deadline; idx++) {
+                                            for (let idx = 0; idx < flat.length && idx < 4 && Date.now() < deadline; idx++) {
                                               const srv = flat[idx];
                                               try {
                                                 let a2 = await postS({ a: '2', v: srv.serverValue, tok });
@@ -1318,8 +1753,8 @@ internal object SoloLatinoWebTransport {
                                                 } else if (a2 && a2.error === 'retry_once') {
                                                   await new Promise(r => setTimeout(r, 500));
                                                   a2 = await postS({ a: '2', v: srv.serverValue, tok });
-                                                } else if (a2 && a2.error === 'busy' && resolved.length === 0 && Date.now() + 5000 < deadline) {
-                                                  const w = Math.min((Number(a2.retry) || 4) * 1000, 4500);
+                                                } else if (a2 && a2.error === 'busy' && resolved.length === 0 && Date.now() + 4500 < deadline) {
+                                                  const w = Math.min((Number(a2.retry) || 4) * 1000, 4200);
                                                   await new Promise(r => setTimeout(r, w));
                                                   a2 = await postS({ a: '2', v: srv.serverValue, tok });
                                                 }
@@ -1343,12 +1778,12 @@ internal object SoloLatinoWebTransport {
                                           }
                                         })();
                                     """.trimIndent()
-                                    targetView.evaluateJavascript(js, null)
+                                    view.evaluateJavascript(js, null)
                                     handler.postDelayed(poll, 240L)
                                 }
                             }
                         }.onFailure {
-                            if (!finished.get()) handler.postDelayed({ checkReadyFn(targetView, url, expectedGen) }, 220L)
+                            if (!finished.get()) handler.postDelayed({ checkGlanceFn(expectedGen) }, 500L)
                         }
                     }
                 }
@@ -1359,8 +1794,11 @@ internal object SoloLatinoWebTransport {
                         return true
                     }
 
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                        !SoloLatinoMarkup.isPelisSeriesHoyUrl(request.url.toString())
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        val dest = request.url.toString()
+                        val host = request.url.host.orEmpty()
+                        return !(SoloLatinoMarkup.isPelisSeriesHoyUrl(dest) || isAllowedInfrastructureHost(host))
+                    }
 
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                         runCatching {
@@ -1368,21 +1806,21 @@ internal object SoloLatinoWebTransport {
                             val scheme = uri.scheme?.lowercase().orEmpty()
                             val host = uri.host.orEmpty()
                             if (scheme in listOf("blob", "data", "about")) return@runCatching null
-                            if (isAdOrTrackerHost(host)) return@runCatching blockedResourceResponse(request)
+                            if (isAdOrTrackerHost(host)) return@runCatching emptyBlockedResponse()
                             val isInfra = scheme == "https" && isAllowedInfrastructureHost(host)
                             val allowed = SoloLatinoMarkup.isPelisSeriesHoyUrl(uri.toString()) || isInfra
-                            if (!allowed) return@runCatching blockedResourceResponse(request)
-                            if (!isInfra && !request.isForMainFrame && isHeavyStaticAsset(request)) {
-                                return@runCatching blockedResourceResponse(request)
+                            if (!allowed) return@runCatching emptyBlockedResponse()
+                            if (!isInfra && !request.isForMainFrame && isHeavyVideoMedia(request)) {
+                                return@runCatching emptyBlockedResponse()
                             }
                             null
-                        }.getOrElse { blockedResourceResponse(request) }
+                        }.getOrElse { emptyBlockedResponse() }
 
                     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                         httpStatus = 200
                         resolveStarted = false
                         val gen = ++generation
-                        handler.postDelayed({ checkReadyFn(view, url, gen) }, 1100L)
+                        handler.postDelayed({ checkGlanceFn(gen) }, 1400L)
                     }
 
                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
@@ -1403,7 +1841,8 @@ internal object SoloLatinoWebTransport {
                     }
 
                     override fun onPageFinished(view: WebView, url: String) {
-                        checkReadyFn(view, url, generation)
+                        val gen = generation
+                        handler.postDelayed({ checkGlanceFn(gen) }, 220L)
                     }
                 }
                 handler.postDelayed(timeoutTask, WEBVIEW_TIMEOUT_MS)
@@ -1416,17 +1855,146 @@ internal object SoloLatinoWebTransport {
     }
 }
 
+internal object SoloLatinoVerificationDialog {
+    @SuppressLint("SetJavaScriptEnabled")
+    fun show(
+        context: Context,
+        client: SoloLatinoClient,
+        onUpdated: () -> Unit = {},
+    ) {
+        val activity = SoloLatinoHostRuntime.findLiveActivity(context) ?: context
+        val mainHandler = Handler(Looper.getMainLooper())
+        mainHandler.post {
+            runCatching {
+                val density = activity.resources?.displayMetrics?.density?.takeIf { it > 0f } ?: 1f
+                var dialog: AlertDialog? = null
+                var webView: WebView? = null
+                val dismissed = AtomicBoolean(false)
+
+                val root = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding((14 * density).toInt(), (10 * density).toInt(), (14 * density).toInt(), (8 * density).toInt())
+                }
+                val statusText = TextView(activity).apply {
+                    text = "Cargando sololatino.net… Completa la verificación si aparece y se guardará automáticamente."
+                    textSize = 13f
+                    setPadding(0, 0, 0, (8 * density).toInt())
+                }
+                val wv = WebView(activity).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                }
+                webView = wv
+                runCatching {
+                    val cm = CookieManager.getInstance()
+                    cm.setAcceptCookie(true)
+                    cm.setAcceptThirdPartyCookies(wv, true)
+                }
+
+                fun closeSafely() {
+                    if (!dismissed.compareAndSet(false, true)) return
+                    mainHandler.post {
+                        runCatching { CookieManager.getInstance().flush() }
+                        runCatching {
+                            wv.stopLoading()
+                            (wv.parent as? ViewGroup)?.removeView(wv)
+                            wv.destroy()
+                        }
+                        runCatching { dialog?.dismiss() }
+                    }
+                }
+
+                wv.webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                        closeSafely()
+                        return true
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String) {
+                        view.evaluateJavascript(
+                            "JSON.stringify({t:document.title||'',cf:typeof window._cf_chl_opt!=='undefined',ok:document.querySelectorAll('.card,.ep-card').length>0})",
+                        ) { raw ->
+                            val parsed = runCatching {
+                                val s = JSONTokener(raw ?: "null").nextValue() as? String ?: return@runCatching null
+                                JSONObject(s)
+                            }.getOrNull() ?: return@evaluateJavascript
+                            val title = parsed.optString("t")
+                            val cf = parsed.optBoolean("cf", false)
+                            val ok = parsed.optBoolean("ok", false)
+                            if (ok && !cf && !title.contains("Just a moment", ignoreCase = true)) {
+                                val cookieStr = runCatching { CookieManager.getInstance().getCookie(SoloLatinoMarkup.MAIN_URL).orEmpty() }.getOrDefault("")
+                                val ua = runCatching { view.settings.userAgentString }.getOrDefault("")
+                                client.persistVerifiedSession(cookieStr, ua)
+                                statusText.text = "¡Verificación completada! Ya puedes explorar SoloLatino."
+                                onUpdated()
+                                mainHandler.postDelayed({ closeSafely() }, 700L)
+                            } else if (cf || title.contains("Just a moment", ignoreCase = true)) {
+                                statusText.text = "Completa la casilla de seguridad abajo cuando aparezca."
+                            }
+                        }
+                    }
+                }
+                wv.loadUrl("${SoloLatinoMarkup.MAIN_URL}/")
+
+                root.addView(statusText)
+                root.addView(
+                    wv,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        (460 * density).toInt().coerceAtLeast(380),
+                    ),
+                )
+
+                dialog = AlertDialog.Builder(activity)
+                    .setTitle("SoloLatino · Verificación")
+                    .setView(root)
+                    .setNeutralButton("Limpiar sesión") { _, _ ->
+                        client.clearPersistedSession()
+                        onUpdated()
+                        wv.loadUrl("${SoloLatinoMarkup.MAIN_URL}/")
+                    }
+                    .setPositiveButton("Cerrar") { _, _ ->
+                        val cookieStr = runCatching { CookieManager.getInstance().getCookie(SoloLatinoMarkup.MAIN_URL).orEmpty() }.getOrDefault("")
+                        val ua = runCatching { wv.settings.userAgentString }.getOrDefault("")
+                        if (cookieStr.isNotBlank()) client.persistVerifiedSession(cookieStr, ua)
+                        onUpdated()
+                        closeSafely()
+                    }
+                    .setOnCancelListener { closeSafely() }
+                    .create()
+                    .apply { show() }
+            }
+        }
+    }
+}
+
 internal class SoloLatinoClient(
     private val appContext: Context? = null,
 ) {
+    private val sessionStore = appContext?.let { runCatching { AndroidSoloLatinoSessionStore(it) }.getOrNull() }
     private val siteCookies = ConcurrentHashMap<String, String>()
     private val pshCookies = ConcurrentHashMap<String, String>()
     private val externalCookies = ConcurrentHashMap<String, String>()
     private val hostUserAgents = ConcurrentHashMap<String, String>()
     private val serverTimeOffsetMs = AtomicLong(0L)
     private val hostMutexes = ConcurrentHashMap<String, Mutex>()
+    private val hostFailCooldownUntilMs = ConcurrentHashMap<String, Long>()
     private val pshMutex = Mutex()
     private val siteGate = Semaphore(4)
+
+    init {
+        sessionStore?.let { store ->
+            val saved = store.read()
+            if (saved.userAgent.isNotBlank()) preferredUserAgent = saved.userAgent
+            SoloLatinoSessionHelper.parseCookieHeader(saved.siteCookies).forEach { (k, v) -> siteCookies[k] = v }
+            SoloLatinoSessionHelper.parseCookieHeader(saved.pshCookies).forEach { (k, v) -> pshCookies[k] = v }
+            store.restoreMissingToCookieManager()
+        }
+    }
 
     private fun hostKey(url: String): String =
         SoloLatinoMarkup.hostOf(url).removePrefix("www.").ifBlank { "default" }
@@ -1434,12 +2002,51 @@ internal class SoloLatinoClient(
     private fun cfMutexFor(url: String): Mutex =
         hostMutexes.getOrPut(hostKey(url)) { Mutex() }
 
+    private fun isHostCooldownActive(url: String): Boolean =
+        System.currentTimeMillis() < (hostFailCooldownUntilMs[hostKey(url)] ?: 0L)
+
+    private fun markHostChallengeCooldown(url: String, durationMs: Long = 22_000L) {
+        hostFailCooldownUntilMs[hostKey(url)] = System.currentTimeMillis() + durationMs
+    }
+
+    private fun clearHostChallengeCooldown(url: String) {
+        hostFailCooldownUntilMs.remove(hostKey(url))
+    }
+
+    fun clearAllCooldowns() {
+        hostFailCooldownUntilMs.clear()
+    }
+
+    fun persistVerifiedSession(cookieHeader: String, userAgent: String) {
+        clearAllCooldowns()
+        recordWebUserAgent(SoloLatinoMarkup.MAIN_URL, userAgent)
+        saveCookiesFromResponse(siteCookies, emptyMap(), cookieHeader)
+        sessionStore?.saveSiteCookies(cookieHeader, userAgent)
+    }
+
+    fun clearPersistedSession() {
+        clearAllCooldowns()
+        siteCookies.clear()
+        pshCookies.clear()
+        externalCookies.clear()
+        sessionStore?.clear()
+    }
+
+    fun skyStreamKillerInterceptor(): Interceptor? = SoloLatinoHostRuntime.skyStreamKillerInterceptor()
+
+    fun isSkyStreamHost(): Boolean = SoloLatinoHostRuntime.isSkyStreamHost()
+
     @Volatile
     private var preferredUserAgent: String = ""
 
     fun currentUserAgent(forUrl: String? = null): String {
         if (!forUrl.isNullOrBlank()) {
+            val host = SoloLatinoMarkup.hostOf(forUrl)
+            SoloLatinoHostRuntime.skyStreamClearance(host)?.first?.takeIf { it.isNotBlank() }?.let { return it }
             hostUserAgents[hostKey(forUrl)]?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        SoloLatinoHostRuntime.skyStreamBrowserAgent()?.let {
+            if (it.isNotBlank()) return it
         }
         if (preferredUserAgent.isNotBlank()) return preferredUserAgent
         val sysUa = appContext?.let { ctx ->
@@ -1462,6 +2069,10 @@ internal class SoloLatinoClient(
     private fun readMergedCookies(url: String, localStore: ConcurrentHashMap<String, String>): LinkedHashMap<String, String> {
         val merged = linkedMapOf<String, String>()
         merged.putAll(localStore)
+        val host = SoloLatinoMarkup.hostOf(url)
+        SoloLatinoHostRuntime.skyStreamClearance(host)?.second?.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) merged[k] = v
+        }
         if (appContext != null) {
             runCatching {
                 val cm = CookieManager.getInstance()
@@ -1495,7 +2106,7 @@ internal class SoloLatinoClient(
         val pinned = hostUserAgents[hostKey(url)]
         if (!pinned.isNullOrBlank()) return listOf(pinned)
         val primary = currentUserAgent(url)
-        return if (hasClearance || appContext != null) {
+        return if (hasClearance || appContext != null || SoloLatinoHostRuntime.isSkyStreamHost()) {
             listOf(primary)
         } else {
             listOf(primary, SoloLatinoSessionHelper.DEFAULT_USER_AGENT).distinct()
@@ -1506,8 +2117,14 @@ internal class SoloLatinoClient(
         url: String,
         referer: String = "${SoloLatinoMarkup.MAIN_URL}/",
         isAjax: Boolean = false,
+        allowInteractivePrompt: Boolean = false,
     ): SoloLatinoHttpResult = siteGate.withPermit {
         val ctx = appContext
+        val skyKiller = skyStreamKillerInterceptor()
+        val isSkyStream = isSkyStreamHost()
+        val reqTimeoutSec = if (isSkyStream) 95L else 14L
+
+        sessionStore?.restoreMissingToCookieManager()
         var code = 0
         var finalUrl = url
         var text = ""
@@ -1519,7 +2136,7 @@ internal class SoloLatinoClient(
         for (ua in uaList) {
             val headers = SoloLatinoSessionHelper.buildBrowserHeaders(ua, referer, isAjax)
             val direct = runCatching {
-                app.get(url, headers = headers, cookies = cookies, timeout = 14L)
+                app.get(url, headers = headers, cookies = cookies, interceptor = skyKiller, timeout = reqTimeoutSec)
             }.getOrNull() ?: continue
             code = direct.code
             finalUrl = direct.url
@@ -1528,13 +2145,19 @@ internal class SoloLatinoClient(
             updateServerOffset(dateHeader)
             saveCookiesFromResponse(siteCookies, direct.cookies)
             if (code in 200..299 && text.isNotBlank() &&
-                !SoloLatinoSessionHelper.looksLikeCloudflareChallenge(code, text)
+                !SoloLatinoSessionHelper.looksLikeCloudflareChallenge(code, text) &&
+                !SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(code, text)
             ) {
+                clearHostChallengeCooldown(url)
                 break
             }
         }
 
-        if (ctx != null && (code !in 200..299 || SoloLatinoSessionHelper.looksLikeCloudflareChallenge(code, text))) {
+        if (!isSkyStream &&
+            ctx != null &&
+            !SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(code, text) &&
+            (code !in 200..299 || SoloLatinoSessionHelper.looksLikeCloudflareChallenge(code, text))
+        ) {
             cfMutexFor(url).withLock {
                 val refreshedCookies = readMergedCookies(url, siteCookies)
                 val retryDirect = runCatching {
@@ -1556,6 +2179,11 @@ internal class SoloLatinoClient(
                     dateHeader = retryDirect.headers["date"] ?: retryDirect.headers["Date"]
                     updateServerOffset(dateHeader)
                     saveCookiesFromResponse(siteCookies, retryDirect.cookies)
+                    clearHostChallengeCooldown(url)
+                    return@withLock
+                }
+
+                if (isHostCooldownActive(url)) {
                     return@withLock
                 }
 
@@ -1567,15 +2195,29 @@ internal class SoloLatinoClient(
                         allowedHost = { SoloLatinoMarkup.isSiteUrl(it) },
                         overrideUserAgent = null,
                         fetchSameOriginEndpoint = isAjax,
+                        allowInteractivePrompt = allowInteractivePrompt,
                     )
                 }.getOrNull()
-                if (webRes != null) {
+                if (webRes != null &&
+                    webRes.code in 200..299 &&
+                    webRes.text.isNotBlank() &&
+                    !SoloLatinoSessionHelper.looksLikeCloudflareChallenge(webRes.code, webRes.text)
+                ) {
                     code = webRes.code
                     finalUrl = webRes.url
                     text = webRes.text
                     recordWebUserAgent(url, webRes.userAgent)
                     webRes.serverOffsetMs?.let { serverTimeOffsetMs.set(it) }
                     saveCookiesFromResponse(siteCookies, emptyMap(), webRes.cookieHeader)
+                    sessionStore?.saveSiteCookies(webRes.cookieHeader, webRes.userAgent)
+                    clearHostChallengeCooldown(url)
+                } else {
+                    if (webRes != null) {
+                        code = webRes.code
+                        finalUrl = webRes.url
+                        text = webRes.text
+                    }
+                    markHostChallengeCooldown(url)
                 }
             }
         }
@@ -1603,7 +2245,7 @@ internal class SoloLatinoClient(
         }
 
         val ctx = appContext
-        if (ctx != null) {
+        if (ctx != null && !isSkyStreamHost() && !isHostCooldownActive(pageUrl)) {
             val webOut = runCatching {
                 SoloLatinoWebTransport.resolveSitePlayers(
                     context = ctx,
@@ -1615,6 +2257,7 @@ internal class SoloLatinoClient(
                 webOut.offsetMs?.let { serverTimeOffsetMs.set(it) }
                 recordWebUserAgent(pageUrl, webOut.userAgent)
                 saveCookiesFromResponse(siteCookies, emptyMap(), webOut.cookieHeader)
+                sessionStore?.saveSiteCookies(webOut.cookieHeader, webOut.userAgent)
                 return webOut.buttons to webOut.lazyResult
             }
         }
@@ -1631,6 +2274,8 @@ internal class SoloLatinoClient(
     ): Pair<List<SoloLatinoResolvedButtonOutput>, SoloLatinoPlayerApiResult?> {
         val origin = SoloLatinoMarkup.MAIN_URL
         val ua = currentUserAgent(pageUrl)
+        val skyKiller = skyStreamKillerInterceptor()
+        val reqTimeoutSec = if (isSkyStreamHost()) 60L else 12L
 
         suspend fun refreshCsrfCookie() {
             val csrfUrl = "$origin/sanctum/csrf-cookie"
@@ -1640,7 +2285,8 @@ internal class SoloLatinoClient(
                     csrfUrl,
                     headers = SoloLatinoSessionHelper.buildBrowserHeaders(ua, pageUrl, isAjax = true),
                     cookies = cookiesBefore,
-                    timeout = 12L,
+                    interceptor = skyKiller,
+                    timeout = reqTimeoutSec,
                 )
             }.getOrNull()
             if (csrfRes != null) {
@@ -1667,7 +2313,7 @@ internal class SoloLatinoClient(
                 val xsrfToken = SoloLatinoMarkup.decodeCookieValue(xsrfRaw)
                 val shield = SoloLatinoMarkup.computeRenderShieldHeader(token, serverTimeOffsetMs.get())
                 val reqHeaders = linkedMapOf(
-                    "User-Agent" to ua,
+                    "user-agent" to ua,
                     "Accept" to "application/json, text/plain, */*",
                     "Accept-Language" to "es-419,es;q=0.9,en;q=0.8",
                     "Content-Type" to "application/json",
@@ -1685,7 +2331,8 @@ internal class SoloLatinoClient(
                         headers = reqHeaders,
                         cookies = mergedCookies,
                         requestBody = body,
-                        timeout = 12L,
+                        interceptor = skyKiller,
+                        timeout = reqTimeoutSec,
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -1702,12 +2349,33 @@ internal class SoloLatinoClient(
             val (firstCode, firstParsed) = execPost(section.csrfToken)
             if (firstParsed != null) return firstParsed
             if (firstCode == 419 || firstCode == 401) {
+                var refreshedMeta: String? = null
                 csrfRetryMutex.withLock {
                     if (refreshedOnce.compareAndSet(false, true)) {
                         refreshCsrfCookie()
+                        // When running behind SkyStream's in-page browser proxy, XSRF-TOKEN cookie
+                        // may stay inside WebView without Set-Cookie visibility; fetch page HTML
+                        // fresh once to sync meta[name=csrf-token] if XSRF-TOKEN is still absent.
+                        val afterCookies = readMergedCookies(pageUrl, siteCookies)
+                        if (afterCookies.keys.none { it.equals("XSRF-TOKEN", ignoreCase = true) }) {
+                            val freshPage = runCatching {
+                                app.get(
+                                    pageUrl,
+                                    headers = SoloLatinoSessionHelper.buildBrowserHeaders(ua, "${SoloLatinoMarkup.MAIN_URL}/", isAjax = false),
+                                    cookies = afterCookies,
+                                    interceptor = skyKiller,
+                                    timeout = reqTimeoutSec,
+                                )
+                            }.getOrNull()
+                            if (freshPage != null && freshPage.isSuccessful) {
+                                saveCookiesFromResponse(siteCookies, freshPage.cookies)
+                                refreshedMeta = Regex("""<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                                    .find(freshPage.text)?.groupValues?.getOrNull(1)
+                            }
+                        }
                     }
                 }
-                val (_, secondParsed) = execPost(null)
+                val (_, secondParsed) = execPost(refreshedMeta)
                 return secondParsed
             }
             return null
@@ -1751,6 +2419,7 @@ internal class SoloLatinoClient(
         val effReferer = referer?.takeIf { it.startsWith("http", ignoreCase = true) } ?: "${SoloLatinoMarkup.MAIN_URL}/"
         val emittedValues = HashSet<String>()
         val emittedAny = AtomicBoolean(false)
+        val isSkyStream = isSkyStreamHost()
 
         suspend fun emitUnique(srv: SoloLatinoWebPshServerResult) {
             val key = "${srv.serverValue}|${srv.u.orEmpty()}|${srv.url.orEmpty()}"
@@ -1761,9 +2430,10 @@ internal class SoloLatinoClient(
             }
         }
 
-        val httpInit = tryFetchPelisSeriesHoyInitViaHttp(embedUrl, effReferer)
-        if (httpInit != null) {
-            val (init, activeUa) = httpInit
+        val (httpInitPair, lastCode, lastBody) = tryFetchPelisSeriesHoyInitViaHttp(embedUrl, effReferer)
+        if (httpInitPair != null) {
+            clearHostChallengeCooldown(embedUrl)
+            val (init, activeUa) = httpInitPair
             resolvePelisSeriesHoyFromInitHttp(
                 embedUrl = embedUrl,
                 init = init,
@@ -1775,8 +2445,46 @@ internal class SoloLatinoClient(
             if (emittedAny.get()) return@withLock true
         }
 
+        // Fast fail when Cloudflare returned an ASN / IP block (e.g. error code 1005 / 1020)
+        if (SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(lastCode, lastBody)) {
+            markHostChallengeCooldown(embedUrl, 45_000L)
+            return@withLock false
+        }
+
+        // On SkyStream: if /f/... hit CF top-frame redirect to google.com, pre-clear the apex
+        // origin `/` (which never executes top-frame redirect), then retry embedUrl via OkHttp/fetchInPage.
+        if (isSkyStream && !isHostCooldownActive(embedUrl)) {
+            val pshRoot = "${SoloLatinoMarkup.originFromUrl(embedUrl, "https://player.pelisserieshoy.com")}/"
+            val killer = skyStreamKillerInterceptor()
+            runCatching {
+                app.get(
+                    pshRoot,
+                    headers = SoloLatinoSessionHelper.buildBrowserHeaders(currentUserAgent(embedUrl), effReferer, isAjax = false),
+                    cookies = readMergedCookies(embedUrl, pshCookies),
+                    interceptor = killer,
+                    timeout = 60L,
+                )
+            }
+            val (retryInitPair, retryCode, retryBody) = tryFetchPelisSeriesHoyInitViaHttp(embedUrl, effReferer)
+            if (retryInitPair != null) {
+                val (init, activeUa) = retryInitPair
+                resolvePelisSeriesHoyFromInitHttp(
+                    embedUrl = embedUrl,
+                    init = init,
+                    activeUa = activeUa,
+                    seedServers = emptyList(),
+                    skipServerValues = emptySet(),
+                    onResolved = ::emitUnique,
+                )
+                if (emittedAny.get()) return@withLock true
+            } else if (SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(retryCode, retryBody)) {
+                markHostChallengeCooldown(embedUrl, 45_000L)
+            }
+            return@withLock emittedAny.get()
+        }
+
         val ctx = appContext
-        if (ctx != null) {
+        if (ctx != null && !isSkyStream && !isHostCooldownActive(embedUrl)) {
             val probe = runCatching {
                 SoloLatinoWebTransport.resolvePelisSeriesHoy(
                     context = ctx,
@@ -1789,6 +2497,7 @@ internal class SoloLatinoClient(
             if (probe != null) {
                 recordWebUserAgent(embedUrl, probe.userAgent)
                 saveCookiesFromResponse(pshCookies, emptyMap(), probe.cookieHeader)
+                sessionStore?.savePshCookies(probe.cookieHeader, probe.userAgent)
 
                 for (srv in probe.resolvedServers) {
                     emitUnique(srv)
@@ -1799,8 +2508,9 @@ internal class SoloLatinoClient(
                     embedUrl = embedUrl,
                     effReferer = effReferer,
                     forceUa = probe.userAgent.takeIf { it.isNotBlank() },
-                )?.first
+                ).first?.first
                 if (initToUse != null) {
+                    clearHostChallengeCooldown(embedUrl)
                     val activeUa = probe.userAgent.ifBlank { currentUserAgent(embedUrl) }
                     resolvePelisSeriesHoyFromInitHttp(
                         embedUrl = embedUrl,
@@ -1811,7 +2521,11 @@ internal class SoloLatinoClient(
                         alreadyEmitted = emittedAny.get(),
                         onResolved = ::emitUnique,
                     )
+                } else if (!emittedAny.get()) {
+                    markHostChallengeCooldown(embedUrl)
                 }
+            } else {
+                markHostChallengeCooldown(embedUrl)
             }
         }
 
@@ -1822,7 +2536,9 @@ internal class SoloLatinoClient(
         embedUrl: String,
         effReferer: String,
         forceUa: String? = null,
-    ): Pair<SoloLatinoPelisSeriesHoyInit, String>? {
+    ): Triple<Pair<SoloLatinoPelisSeriesHoyInit, String>?, Int, String> {
+        val skyKiller = skyStreamKillerInterceptor()
+        val reqTimeoutSec = if (isSkyStreamHost()) 55L else 11L
         val cookies = readMergedCookies(embedUrl, pshCookies)
         val hasClearance = cookies.keys.any { it.equals("cf_clearance", ignoreCase = true) }
         val uaCandidates = if (!forceUa.isNullOrBlank()) {
@@ -1830,21 +2546,28 @@ internal class SoloLatinoClient(
         } else {
             buildCandidateUserAgents(embedUrl, hasClearance)
         }
+        var lastCode = 0
+        var lastBody = ""
         for (uaAttempt in uaCandidates) {
             val hdrs = SoloLatinoSessionHelper.buildBrowserHeaders(uaAttempt, effReferer, isAjax = false)
             val attempt = runCatching {
-                app.get(embedUrl, headers = hdrs, cookies = cookies, timeout = 12L)
+                app.get(embedUrl, headers = hdrs, cookies = cookies, interceptor = skyKiller, timeout = reqTimeoutSec)
             }.getOrNull() ?: continue
+            lastCode = attempt.code
+            lastBody = attempt.text
             saveCookiesFromResponse(pshCookies, attempt.cookies)
+            if (SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(attempt.code, attempt.text)) {
+                return Triple(null, lastCode, lastBody)
+            }
             if (attempt.code !in 200..299 || SoloLatinoSessionHelper.looksLikeCloudflareChallenge(attempt.code, attempt.text)) {
                 continue
             }
             val parsedInit = SoloLatinoMarkup.parsePelisSeriesHoyInit(attempt.text, attempt.url, effReferer)
             if (parsedInit != null) {
-                return parsedInit to uaAttempt
+                return Triple(parsedInit to uaAttempt, lastCode, lastBody)
             }
         }
-        return null
+        return Triple(null, lastCode, lastBody)
     }
 
     private suspend fun resolvePelisSeriesHoyFromInitHttp(
@@ -1856,8 +2579,10 @@ internal class SoloLatinoClient(
         alreadyEmitted: Boolean = false,
         onResolved: suspend (SoloLatinoWebPshServerResult) -> Unit,
     ) {
+        val skyKiller = skyStreamKillerInterceptor()
+        val reqTimeoutSec = if (isSkyStreamHost()) 25L else 12L
         val postHeaders = mapOf(
-            "User-Agent" to activeUa,
+            "user-agent" to activeUa,
             "Accept" to "application/json, text/plain, */*",
             "Accept-Language" to "es-419,es;q=0.9,en;q=0.8",
             "Origin" to init.originUrl,
@@ -1875,7 +2600,6 @@ internal class SoloLatinoClient(
             if (init.qsrc.isNotBlank()) put("src", init.qsrc)
         }
 
-        // Send initial click signal matching onPlayClick() (without v param, matching player JS)
         runCatching {
             val clickRes = app.post(
                 sEndpoint,
@@ -1885,7 +2609,8 @@ internal class SoloLatinoClient(
                     put("a", "click")
                     put("ts", "1")
                 },
-                timeout = 8L,
+                interceptor = skyKiller,
+                timeout = reqTimeoutSec,
             )
             saveCookiesFromResponse(pshCookies, clickRes.cookies)
         }
@@ -1899,7 +2624,8 @@ internal class SoloLatinoClient(
                     headers = postHeaders,
                     cookies = readMergedCookies(embedUrl, pshCookies),
                     data = baseParams().apply { put("a", "1") },
-                    timeout = 12L,
+                    interceptor = skyKiller,
+                    timeout = reqTimeoutSec,
                 )
             }.getOrNull()
             if (step1Res != null && step1Res.isSuccessful) {
@@ -1935,7 +2661,8 @@ internal class SoloLatinoClient(
                                             put("a", "2")
                                             put("v", srv.url)
                                         },
-                                        timeout = 12L,
+                                        interceptor = skyKiller,
+                                        timeout = reqTimeoutSec,
                                     )
                                 }.getOrNull() ?: return null
                                 saveCookiesFromResponse(pshCookies, res.cookies)
@@ -1954,6 +2681,7 @@ internal class SoloLatinoClient(
                                                 put("a", "click")
                                                 put("ts", "1")
                                             },
+                                            interceptor = skyKiller,
                                             timeout = 8L,
                                         )
                                     }
@@ -2003,10 +2731,15 @@ internal class SoloLatinoClient(
         allowedHost: (String) -> Boolean,
     ): SoloLatinoHttpResult = siteGate.withPermit {
         val isEmbed69 = SoloLatinoMarkup.hostOf(url).contains("embed69", ignoreCase = true)
+        val skyKiller = skyStreamKillerInterceptor()
+        val isSkyStream = isSkyStreamHost()
+        val reqTimeoutSec = if (isSkyStream) 65L else 12L
+
         fun isUsable(c: Int, t: String): Boolean =
             c in 200..299 && t.isNotBlank() &&
                 !SoloLatinoSessionHelper.isChromiumErrorPage(t) &&
                 !SoloLatinoSessionHelper.looksLikeCloudflareChallenge(c, t) &&
+                !SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(c, t) &&
                 (!isEmbed69 || t.contains("dataLink"))
 
         var code = 0
@@ -2018,7 +2751,7 @@ internal class SoloLatinoClient(
         for (uaAttempt in uaCandidates) {
             val headers = SoloLatinoSessionHelper.buildBrowserHeaders(uaAttempt, referer, isAjax = false)
             val direct = runCatching {
-                app.get(url, referer = referer, headers = headers, cookies = cookies, timeout = 12L)
+                app.get(url, referer = referer, headers = headers, cookies = cookies, interceptor = skyKiller, timeout = reqTimeoutSec)
             }.getOrNull() ?: continue
             code = direct.code
             finalUrl = direct.url
@@ -2027,10 +2760,13 @@ internal class SoloLatinoClient(
             if (isUsable(code, text)) {
                 return@withPermit SoloLatinoHttpResult(code, finalUrl, text)
             }
+            if (SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(code, text)) {
+                return@withPermit SoloLatinoHttpResult(code, finalUrl, text)
+            }
         }
 
         val ctx = appContext
-        if (ctx != null) {
+        if (ctx != null && !isSkyStream && !isHostCooldownActive(url)) {
             val hostMutex = cfMutexFor(url)
             hostMutex.withLock {
                 val retryCookies = readMergedCookies(url, externalCookies)
@@ -2062,6 +2798,7 @@ internal class SoloLatinoClient(
                         allowedHost = allowedHost,
                         overrideUserAgent = null,
                         fetchSameOriginEndpoint = false,
+                        allowInteractivePrompt = false,
                     )
                 }.getOrNull()
                 if (webRes != null && !SoloLatinoSessionHelper.isChromiumErrorPage(webRes.text)) {
@@ -2070,8 +2807,10 @@ internal class SoloLatinoClient(
                     text = webRes.text
                     recordWebUserAgent(url, webRes.userAgent)
                     saveCookiesFromResponse(externalCookies, emptyMap(), webRes.cookieHeader)
+                } else {
+                    markHostChallengeCooldown(url)
                 }
-                if (!isUsable(code, text)) {
+                if (!isUsable(code, text) && !SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(code, text)) {
                     val postWebCookies = readMergedCookies(url, externalCookies)
                     val pinnedUa = currentUserAgent(url)
                     val postWeb = runCatching {

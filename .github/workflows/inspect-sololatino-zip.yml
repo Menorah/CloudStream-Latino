@@ -1,4 +1,4 @@
-name: Repro Crash Cause & 17-byte Body
+name: Verify SoloLatino v5 on API 33
 on:
   push:
     branches:
@@ -16,7 +16,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Prepare KVM and repro runner script
+      - name: Prepare KVM and SoloLatino v5 verification probe
         shell: bash
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -28,163 +28,191 @@ jobs:
           cat > SoloLatino/src/main/kotlin/com/menorah/sololatino/ReproProbe.kt <<'KOTLIN'
           package com.menorah.sololatino
 
-          import android.app.Activity
           import android.content.Context
-          import android.os.Handler
-          import android.os.Looper
-          import android.os.SystemClock
           import android.util.Log
-          import android.view.MotionEvent
-          import android.view.ViewGroup
-          import android.webkit.CookieManager
-          import android.webkit.RenderProcessGoneDetail
-          import android.webkit.WebResourceRequest
-          import android.webkit.WebResourceResponse
-          import android.webkit.WebView
-          import android.webkit.WebViewClient
-          import android.widget.FrameLayout
+          import com.lagradost.cloudstream3.SubtitleFile
           import com.lagradost.cloudstream3.app
+          import com.lagradost.cloudstream3.utils.ExtractorLink
           import kotlinx.coroutines.*
+          import java.io.BufferedReader
+          import java.io.InputStreamReader
+          import java.net.ServerSocket
+          import java.nio.charset.StandardCharsets
 
           object ReproProbe {
               fun start(context: Context) {
                   val prev = Thread.getDefaultUncaughtExceptionHandler()
                   Thread.setDefaultUncaughtExceptionHandler { t, e ->
-                      Log.e("SLReproFatal", "UNCAUGHT thread=${t.name}: ${e.javaClass.name}: ${e.message}", e)
+                      Log.e("SLV5Fatal", "UNCAUGHT thread=${t.name}: ${e.javaClass.name}: ${e.message}", e)
                       prev?.uncaughtException(t, e)
                   }
                   CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                       delay(3000)
-                      val act = runCatching {
-                          val cls = Class.forName("com.lagradost.cloudstream3.CommonActivity")
-                          val inst = cls.getField("INSTANCE").get(null)
-                          cls.getMethod("getActivity").invoke(inst) as? Activity
-                      }.getOrNull()
-                      Log.i("SLRepro", "START sdk=${android.os.Build.VERSION.SDK_INT} act=${act?.javaClass?.name} density=${act?.resources?.displayMetrics?.density}")
+                      val act = SoloLatinoHostRuntime.findLiveActivity(context)
+                      val wvMajor = SoloLatinoHostRuntime.webViewMajorVersion(context)
+                      Log.i(
+                          "SLV5",
+                          "START sdk=${android.os.Build.VERSION.SDK_INT} act=${act?.javaClass?.simpleName} wvMajor=$wvMajor sky=${SoloLatinoHostRuntime.isSkyStreamHost()}",
+                      )
 
-                      for ((lbl, url) in listOf(
-                          "E69" to "https://embed69.org/f/tt45368240",
-                          "PSH" to "https://player.pelisserieshoy.com/f/tt45368240",
-                          "SL" to "https://sololatino.net/",
-                      )) {
-                          val r = runCatching { app.get(url, referer = "https://sololatino.net/", timeout = 12L) }
-                          val resp = r.getOrNull()
-                          Log.i("SLRepro", "HTTP_$lbl ok=${r.isSuccess} code=${resp?.code} srv=${resp?.headers?.get("server")} cf=${resp?.headers?.get("cf-mitigated")} body=${resp?.text?.take(200)?.replace("\n", " ")}")
-                      }
-
-                      if (act != null) {
-                          Log.i("SLRepro", "WV_412_SL -> " + testAttached(act, "https://sololatino.net/", "https://sololatino.net/", allowHosts = listOf("sololatino.net", "sololatino.co"), checkExpr = "document.querySelectorAll('.card,.ep-card').length>0", tryTap = true))
-                      }
-                      Log.i("SLRepro", "DONE_STILL_ALIVE")
-                  }
-              }
-
-              private suspend fun testAttached(
-                  activity: Activity,
-                  url: String,
-                  referer: String,
-                  allowHosts: List<String>,
-                  checkExpr: String,
-                  tryTap: Boolean,
-              ): String = withTimeoutOrNull(26_000L) {
-                  suspendCancellableCoroutine { cont ->
-                      val h = Handler(Looper.getMainLooper())
-                      var host: FrameLayout? = null
-                      var wv: WebView? = null
-                      var done = false
-                      fun finish(msg: String) {
-                          if (done) return
-                          done = true
-                          h.removeCallbacksAndMessages(null)
-                          h.post {
-                              runCatching { CookieManager.getInstance().flush() }
-                              runCatching { wv?.stopLoading() }
-                              runCatching { (host?.parent as? ViewGroup)?.removeView(host) }
-                              runCatching { wv?.destroy() }
-                          }
-                          if (cont.isActive) cont.resume(msg) {}
-                      }
-                      h.post {
-                          try {
-                              val density = activity.resources.displayMetrics.density
-                              val frame = FrameLayout(activity).apply {
-                                  alpha = 0f
-                                  descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                                  importantForAccessibility = ViewGroup.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                              }
-                              val root = activity.findViewById<ViewGroup>(android.R.id.content)
-                              // Use modest 412x732 px or 1x1 attached container vs 1024x768 dp
-                              root.addView(frame, 0, FrameLayout.LayoutParams(412, 732))
-                              host = frame
-                              val view = WebView(activity)
-                              wv = view
-                              CookieManager.getInstance().setAcceptCookie(true)
-                              CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
-                              view.settings.javaScriptEnabled = true
-                              view.settings.domStorageEnabled = true
-                              view.settings.textZoom = 100
-                              frame.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                              var lastGlance = ""
-                              var httpCode = 200
-                              view.webViewClient = object : WebViewClient() {
-                                  override fun onRenderProcessGone(v: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                                      Log.e("SLReproWV2", "RENDER_GONE didCrash=${detail?.didCrash()} prio=${detail?.rendererPriorityAtExit()}")
-                                      finish("RENDER_GONE didCrash=${detail?.didCrash()}")
-                                      return true
-                                  }
-                                  override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
-                                      val hst = req.url.host?.lowercase().orEmpty()
-                                      val keep = allowHosts.any { hst == it || hst.endsWith(".$it") } || hst.contains("cloudflare")
-                                      return !keep
-                                  }
-                                  override fun onReceivedHttpError(v: WebView, req: WebResourceRequest, resp: WebResourceResponse) {
-                                      if (req.isForMainFrame) httpCode = resp.statusCode
-                                  }
-                                  override fun onPageFinished(v: WebView, u: String) {
-                                      Log.i("SLReproWV2", "FINISHED $u title=${v.title} code=$httpCode")
-                                  }
-                              }
-                              var tapped = 0
-                              val glanceTask = object : Runnable {
-                                  var ticks = 0
-                                  override fun run() {
-                                      if (done) return
-                                      ticks++
-                                      view.evaluateJavascript("JSON.stringify({t:document.title||'',u:location.href,r:document.readyState,cf:typeof window._cf_chl_opt!=='undefined',ok:Boolean($checkExpr),b:(document.body?document.body.innerText:'').replace(/\\s+/g,' ').slice(0,120)})") { raw ->
-                                          val c = runCatching { CookieManager.getInstance().getCookie(url).orEmpty() }.getOrDefault("")
-                                          if (raw != lastGlance) {
-                                              lastGlance = raw ?: "null"
-                                              Log.i("SLReproWV2", "TICK#$ticks $lastGlance")
+                      // 1) Local Android loopback server simulating CF-cleared page + PSH google.com redirect trap
+                      var server: ServerSocket? = null
+                      val serverJob = launch(Dispatchers.IO) {
+                          runCatching {
+                              server = ServerSocket(0)
+                              val port = server!!.localPort
+                              Log.i("SLV5", "LOCAL_SERVER_PORT=$port")
+                              while (isActive) {
+                                  val sock = server!!.accept()
+                                  launch(Dispatchers.IO) {
+                                      runCatching {
+                                          sock.use { s ->
+                                              val reader = BufferedReader(InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8))
+                                              val reqLine = reader.readLine() ?: ""
+                                              var contentLen = 0
+                                              while (true) {
+                                                  val hdr = reader.readLine() ?: break
+                                                  if (hdr.isEmpty()) break
+                                                  if (hdr.startsWith("Content-Length:", ignoreCase = true)) {
+                                                      contentLen = hdr.substringAfter(':').trim().toIntOrNull() ?: 0
+                                                  }
+                                              }
+                                              val bodyBuf = CharArray(contentLen)
+                                              var read = 0
+                                              while (read < contentLen) {
+                                                  val n = reader.read(bodyBuf, read, contentLen - read)
+                                                  if (n <= 0) break
+                                                  read += n
+                                              }
+                                              val reqBody = String(bodyBuf, 0, read)
+                                              val path = reqLine.split(' ').getOrNull(1).orEmpty()
+                                              val (status, ctype, respBody) = when {
+                                                  path.startsWith("/psh/f/") -> Triple(
+                                                      "200 OK",
+                                                      "text/html; charset=utf-8",
+                                                      """
+                                                      <!doctype html><html><head>
+                                                      <script>if(window.self===window.top){window.location.replace('https://google.com');window.stop();}</script>
+                                                      <script>
+                                                        var _qc="tt45368240";
+                                                        var _qk=["AAAA","BBBB","CCCC","DDDD"];
+                                                        var _qsrc="";
+                                                        var _ao="https://sololatino.net";
+                                                        const _t="tok_local_123";
+                                                      </script></head><body><p>PSH</p></body></html>
+                                                      """.trimIndent(),
+                                                  )
+                                                  path.startsWith("/s.php") && reqBody.contains("a=click") -> Triple(
+                                                      "200 OK",
+                                                      "application/json",
+                                                      """{"ok":true}""",
+                                                  )
+                                                  path.startsWith("/s.php") && reqBody.contains("a=1") -> Triple(
+                                                      "200 OK",
+                                                      "application/json",
+                                                      """{"langs_s":{"LAT":[["VidHide","srv_1"]]}}""",
+                                                  )
+                                                  path.startsWith("/s.php") && reqBody.contains("a=2") -> Triple(
+                                                      "200 OK",
+                                                      "application/json",
+                                                      """{"type":"hls","u":"https://cdn.example.com/v.m3u8","sig":"sig1","ctx":"ctx1"}""",
+                                                  )
+                                                  else -> Triple(
+                                                      "200 OK",
+                                                      "text/html; charset=utf-8",
+                                                      "<html><title>SoloLatino Local</title><body><div class='card'><a href='/pelicula/demo'>Demo</a></div></body></html>",
+                                                  )
+                                              }
+                                              val bytes = respBody.toByteArray(StandardCharsets.UTF_8)
+                                              val rawResp = "HTTP/1.1 $status\r\nContent-Type: $ctype\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                                              s.getOutputStream().write(rawResp.toByteArray(StandardCharsets.UTF_8))
+                                              s.getOutputStream().write(bytes)
+                                              s.getOutputStream().flush()
                                           }
-                                          if (raw?.contains("\"ok\":true") == true) {
-                                              finish("PASS ticks=$ticks code=$httpCode cookie=${c.take(100)} $lastGlance")
-                                              return@evaluateJavascript
-                                          }
-                                          if (tryTap && ticks in listOf(7, 13, 19) && raw?.contains("\"cf\":true") == true) {
-                                              tapped++
-                                              val tx = 55f * density
-                                              val ty = (260f + (tapped - 1) * 45f) * density
-                                              val now = SystemClock.uptimeMillis()
-                                              val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, tx, ty, 0)
-                                              val up = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, tx, ty, 0)
-                                              view.dispatchTouchEvent(down)
-                                              view.dispatchTouchEvent(up)
-                                              down.recycle()
-                                              up.recycle()
-                                              Log.i("SLReproWV2", "TAPPED#$tapped")
-                                          }
-                                          h.postDelayed(this, 800L)
                                       }
                                   }
                               }
-                              h.postDelayed(glanceTask, 1200L)
-                              view.loadUrl(url, mapOf("Referer" to referer))
-                          } catch (t: Throwable) {
-                              finish("ERR ${t.javaClass.simpleName}:${t.message}")
                           }
                       }
+                      delay(500)
+                      val localPort = server?.localPort ?: 0
+                      if (localPort > 0) {
+                          val localPshUrl = "http://127.0.0.1:$localPort/psh/f/tt45368240"
+                          val pshWebRes = runCatching {
+                              SoloLatinoWebTransport.getHtml(
+                                  context = context,
+                                  url = "http://127.0.0.1:$localPort/site",
+                                  referer = "http://127.0.0.1:$localPort/",
+                                  allowedHost = { it.contains("127.0.0.1") },
+                                  allowInteractivePrompt = false,
+                              )
+                          }
+                          Log.i("SLV5", "WV_SITE_LOCAL ok=${pshWebRes.isSuccess} code=${pshWebRes.getOrNull()?.code} len=${pshWebRes.getOrNull()?.text?.length}")
+
+                          // Also verify WebView does NOT get hijacked to google.com and resolves /site safely
+                          val guardRes = runCatching {
+                              SoloLatinoWebTransport.getHtml(
+                                  context = context,
+                                  url = localPshUrl,
+                                  referer = "http://127.0.0.1:$localPort/",
+                                  allowedHost = { it.contains("127.0.0.1") },
+                                  allowInteractivePrompt = false,
+                              )
+                          }
+                          Log.i("SLV5", "WV_REDIRECT_GUARD ok=${guardRes.isSuccess} code=${guardRes.getOrNull()?.code} hasTok=${guardRes.getOrNull()?.text?.contains("tok_local_123")} url=${guardRes.getOrNull()?.url}")
+                      }
+                      serverJob.cancel()
+                      runCatching { server?.close() }
+
+                      // 2) Live SoloLatino v5 provider verification (search, embed69 if unblocked on runner IP, and safe fail on CF 1005/Chrome 109)
+                      val provider = SoloLatinoProvider(context)
+                      val tSearchStart = System.currentTimeMillis()
+                      val searchRes = runCatching { provider.search("the boys") }
+                      Log.i("SLV5", "SEARCH_LIVE ok=${searchRes.isSuccess} ms=${System.currentTimeMillis() - tSearchStart} size=${searchRes.getOrNull()?.size}")
+
+                      val tMainStart = System.currentTimeMillis()
+                      val mainRes = runCatching { provider.getMainPage(1, provider.mainPage[2]) }
+                      Log.i("SLV5", "MAIN_CAT3 ok=${mainRes.isSuccess} ms=${System.currentTimeMillis() - tMainStart} items=${mainRes.getOrNull()?.items?.sumOf { it.list.size }}")
+
+                      // Second category should return almost instantly via host cooldown when Chrome 109 cannot solve Turnstile
+                      val tMain2Start = System.currentTimeMillis()
+                      val mainRes2 = runCatching { provider.getMainPage(1, provider.mainPage[3]) }
+                      Log.i("SLV5", "MAIN_CAT4_COOLDOWN ok=${mainRes2.isSuccess} ms=${System.currentTimeMillis() - tMain2Start} items=${mainRes2.getOrNull()?.items?.sumOf { it.list.size }}")
+
+                      // 3) Live Embed69 extraction check (when runner IP passes CF)
+                      val e69Links = mutableListOf<ExtractorLink>()
+                      val e69Subs = mutableListOf<SubtitleFile>()
+                      val tE69 = System.currentTimeMillis()
+                      val e69Ok = runCatching {
+                          SoloLatinoEmbed69Resolver.extract(
+                              embedUrl = "https://embed69.org/f/tt45368240",
+                              referer = "https://sololatino.net/",
+                              preferredLangTag = "Latino",
+                              subtitleCallback = { e69Subs.add(it) },
+                              callback = { e69Links.add(it) },
+                              client = provider.client,
+                          )
+                      }
+                      Log.i("SLV5", "E69_LIVE ok=${e69Ok.getOrNull()} ms=${System.currentTimeMillis() - tE69} links=${e69Links.size} subs=${e69Subs.size} sample=${e69Links.take(3).joinToString { it.name }}")
+
+                      // 4) Live PSH fast-fail verification when Cloudflare returns 1005 ASN block
+                      val tPsh = System.currentTimeMillis()
+                      val pshLinks = mutableListOf<ExtractorLink>()
+                      val pshOk = runCatching {
+                          SoloLatinoPelisSeriesHoyExtractor.extractWithClient(
+                              client = provider.client,
+                              url = "https://player.pelisserieshoy.com/f/tt45368240",
+                              referer = "https://sololatino.net/",
+                              langTag = "Latino",
+                              subtitleCallback = {},
+                              callback = { pshLinks.add(it) },
+                          )
+                      }
+                      Log.i("SLV5", "PSH_LIVE ok=${pshOk.getOrNull()} ms=${System.currentTimeMillis() - tPsh} links=${pshLinks.size}")
+
+                      Log.i("SLV5", "DONE_STILL_ALIVE")
                   }
-              } ?: "TIMEOUT_ATTACHED"
+              }
           }
           KOTLIN
           python3 - <<'PY'
@@ -198,11 +226,11 @@ jobs:
           PY
 
           set +e
-          ./gradlew :SoloLatino:make --stacktrace > build.log 2>&1
+          ./gradlew :SoloLatino:testDebugUnitTest :SoloLatino:make --stacktrace > build.log 2>&1
           bstatus=$?
           if [ "$bstatus" -ne 0 ] && grep -q '429' build.log; then
             sleep 8
-            ./gradlew :SoloLatino:make --stacktrace > build.log 2>&1
+            ./gradlew :SoloLatino:testDebugUnitTest :SoloLatino:make --stacktrace > build.log 2>&1
             bstatus=$?
           fi
           set -e
@@ -224,10 +252,10 @@ jobs:
           adb shell monkey -p "$pkg" 1
 
           set +e
-          for i in $(seq 1 30); do
+          for i in $(seq 1 36); do
             sleep 5
             pid=$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true)
-            log=$(adb logcat -d -s SLRepro:V SLReproFatal:V '*:S' 2>/dev/null || true)
+            log=$(adb logcat -d -s SLV5:V SLV5Fatal:V '*:S' 2>/dev/null || true)
             if echo "$log" | grep -q 'DONE_STILL_ALIVE'; then
               break
             fi
@@ -238,21 +266,20 @@ jobs:
           done
           pid_final=$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true)
           adb logcat -d -b crash > /tmp/crash.txt 2>/dev/null || true
-          adb logcat -d -s SLRepro:V SLReproWV2:V SLReproFatal:V AndroidRuntime:E chromium:E cr_Crash:E libc:F DEBUG:F ActivityManager:E '*:S' > /tmp/logcat.txt 2>/dev/null || true
+          adb logcat -d -s SLV5:V SLV5Fatal:V AndroidRuntime:E '*:S' > /tmp/logcat.txt 2>/dev/null || true
           python3 - "$pid_final" /tmp/crash.txt /tmp/logcat.txt <<'PY'
           import sys
           crash = open(sys.argv[2], errors='replace').read()
           raw = open(sys.argv[3], errors='replace').read()
-          lines = [ln for ln in raw.splitlines() if 'tile_manager' not in ln]
-          text = f"PID_FINAL={sys.argv[1]}\n--- CRASH BUFFER ---\n" + '\n'.join(crash.splitlines()[-80:]) + "\n--- LOGCAT ---\n" + '\n'.join(lines[-120:])
+          text = f"PID_FINAL={sys.argv[1]}\n--- LOGCAT ---\n" + '\n'.join(raw.splitlines()[-80:]) + "\n--- CRASH ---\n" + '\n'.join(crash.splitlines()[-40:])
           chunks = [text[i:i+3500] for i in range(0, len(text), 3500)]
           for idx, ch in enumerate(chunks[:10]):
               safe = ch.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
-              print(f'::notice title=CRASH_{idx:02d}of{len(chunks):02d}::{safe}')
+              print(f'::notice title=SLV5_{idx:02d}of{len(chunks):02d}::{safe}')
           PY
           EOF
           chmod +x /tmp/run_repro.sh
-      - name: Run Android 13 CloudStream Repro
+      - name: Run Android 13 SoloLatino v5 Verification
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
