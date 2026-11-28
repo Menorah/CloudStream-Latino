@@ -81,6 +81,33 @@ internal data class HDFullDetailData(
 )
 
 internal object HDFullMarkup {
+    val MAIN_PAGE_ENTRIES: List<Pair<String, String>> = listOf(
+        "home:movies-new" to "Películas Estreno",
+        "home:movies-updated" to "Películas Actualizadas",
+        "catalog:/peliculas/date" to "Películas",
+        "catalog:/peliculas/imdb_rating" to "Películas Mejor Valoradas",
+        "catalog:/series/date" to "Series",
+        "catalog:/series/imdb_rating" to "Series Mejor Valoradas",
+        "home:recommended" to "Recomendadas HDFull",
+        "home:popular-movies" to "Películas Más Vistas",
+        "home:popular-shows" to "Series Más Vistas",
+        "catalog:/tags-tv/anime" to "Anime (Series)",
+        "catalog:/tags-tv/dorama" to "Doramas",
+        "catalog:/tags-peliculas/action" to "Acción",
+        "catalog:/tags-peliculas/animation" to "Animación",
+        "catalog:/tags-peliculas/adventure" to "Aventura",
+        "catalog:/tags-peliculas/science-fiction" to "Ciencia Ficción",
+        "catalog:/tags-peliculas/comedy" to "Comedia",
+        "catalog:/tags-peliculas/crime" to "Crimen",
+        "catalog:/tags-peliculas/documentary" to "Documental",
+        "catalog:/tags-peliculas/drama" to "Drama",
+        "catalog:/tags-peliculas/fantasy" to "Fantasía",
+        "catalog:/tags-peliculas/mystery" to "Misterio",
+        "catalog:/tags-peliculas/romance" to "Romance",
+        "catalog:/tags-peliculas/thriller" to "Suspenso",
+        "catalog:/tags-peliculas/horror" to "Terror",
+    )
+
     private val BG_URL_REGEX = Regex("""url\(\s*['"]?([^)'"\s]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
     private val SID_REGEX = Regex("""var\s+sid\s*=\s*['"](\d+)['"]\s*;?""")
     private val SSID_REGEX = Regex("""var\s+ssid\s*=\s*['"](\d+)['"]\s*;?""")

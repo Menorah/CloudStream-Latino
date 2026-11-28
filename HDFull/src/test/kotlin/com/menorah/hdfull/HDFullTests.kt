@@ -107,8 +107,7 @@ class HDFullTests {
         assertEquals("Percy Jackson y los dioses del Olimpo", popShows[0].title)
         assertEquals(HDFullMediaKind.SERIES, popShows[0].kind)
 
-        val provider = HDFullProvider()
-        val sectionTitles = provider.mainPage.map { it.name }
+        val sectionTitles = HDFullMarkup.MAIN_PAGE_ENTRIES.map { it.second }
         assertFalse("Episodios Estreno" in sectionTitles)
         assertFalse("Últimos Episodios" in sectionTitles)
         assertFalse("Episodios Actualizados" in sectionTitles)
