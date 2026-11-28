@@ -1063,8 +1063,9 @@ internal object SoloLatinoEmbed69Resolver {
         client: SoloLatinoClient? = null,
     ): Boolean {
         val isSkyStream = client?.isSkyStreamHost() == true
-        val totalBudgetMs = if (isSkyStream) 25_000L else 45_000L
-        val perMirrorBudgetMs = if (isSkyStream) 12_000L else 18_000L
+        val totalBudgetMs = if (isSkyStream) 22_000L else 36_000L
+        val perMirrorBudgetMs = if (isSkyStream) 9_000L else 12_000L
+        val maxMirrors = if (isSkyStream) 8 else 10
         return withTimeoutOrNull(totalBudgetMs) {
             val effRef = referer?.takeIf { it.startsWith("http", ignoreCase = true) } ?: "${SoloLatinoMarkup.MAIN_URL}/"
             val (pageHtml, pageFinalUrl) = if (client != null) {
@@ -1101,7 +1102,7 @@ internal object SoloLatinoEmbed69Resolver {
                         { mirror -> serverPriority(mirror.serverName, mirror.url) },
                     ),
                 )
-                .take(12)
+                .take(maxMirrors)
             if (mirrors.isEmpty()) return@withTimeoutOrNull false
 
             val emitted = AtomicBoolean(false)
@@ -1167,7 +1168,7 @@ open class SoloLatinoVoeExtractor : ExtractorApi() {
             subtitleCallback: (SubtitleFile) -> Unit,
             callback: (ExtractorLink) -> Unit,
             client: SoloLatinoClient? = null,
-        ): Boolean = withTimeoutOrNull(30_000L) {
+        ): Boolean = withTimeoutOrNull(18_000L) {
             // Prefer a clean mobile Chrome UA for VOE / DDoS-Guard HTTP requests (avoids "; wv)" filters)
             val activeUa = SoloLatinoHostHttp.MOBILE_UA
             val skyKiller = client?.skyStreamKillerInterceptor()
@@ -1417,7 +1418,7 @@ open class SoloLatinoVidHideExtractor : ExtractorApi() {
             subtitleCallback: (SubtitleFile) -> Unit,
             callback: (ExtractorLink) -> Unit,
             client: SoloLatinoClient? = null,
-        ): Boolean = withTimeoutOrNull(14_000L) {
+        ): Boolean = withTimeoutOrNull(10_000L) {
             val activeUa = client?.currentUserAgent(url) ?: SoloLatinoHostHttp.MOBILE_UA
             val skyKiller = client?.skyStreamKillerInterceptor()
             val normalizedUrl = SoloLatinoVidHideParser.normalizeEmbedUrl(url)
@@ -1539,7 +1540,7 @@ open class SoloLatinoStreamWishExtractor : ExtractorApi() {
             subtitleCallback: (SubtitleFile) -> Unit,
             callback: (ExtractorLink) -> Unit,
             client: SoloLatinoClient? = null,
-        ): Boolean = withTimeoutOrNull(18_000L) {
+        ): Boolean = withTimeoutOrNull(12_000L) {
             val activeUa = client?.currentUserAgent(url) ?: SoloLatinoHostHttp.MOBILE_UA
             val skyKiller = client?.skyStreamKillerInterceptor()
             val baseHeaders = mapOf(

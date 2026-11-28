@@ -215,7 +215,16 @@ class SoloLatinoProvider(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return newSearchResponseList(emptyList(), hasNext = false)
         val searchUrl = SoloLatinoMarkup.buildSearchUrl(trimmed, page, mainUrl)
-        val res = fetchHtmlCached(searchUrl, "$mainUrl/", useCache = false)
+
+        // On page 1 in native CloudStream without prior CF clearance, try direct HTTP /buscar first;
+        // if CF challenges it, immediately serve /api/search/suggest (~200ms) instead of stalling 22s in WebView.
+        val res = client.fetchSite(
+            searchUrl,
+            referer = "$mainUrl/",
+            isAjax = false,
+            allowInteractivePrompt = false,
+            allowWebViewFallback = page > 1 || client.isSkyStreamHost(),
+        )
         if (res.code in 200..299 && res.text.isNotBlank()) {
             val doc = Jsoup.parse(res.text, res.url.ifBlank { searchUrl })
             val parsed = SoloLatinoMarkup.parseCatalogPage(doc, mainUrl, page, SoloLatinoMediaKind.MOVIE)
@@ -228,7 +237,15 @@ class SoloLatinoProvider(
             val suggestRes = client.fetchSite(suggestUrl, "$mainUrl/", isAjax = true)
             if (suggestRes.code in 200..299 && suggestRes.text.isNotBlank()) {
                 val cards = SoloLatinoMarkup.parseQuickSearchJson(suggestRes.text, mainUrl)
-                return newSearchResponseList(cards.map { it.toSearchResponse() }, hasNext = false)
+                if (cards.isNotEmpty()) {
+                    return newSearchResponseList(cards.map { it.toSearchResponse() }, hasNext = false)
+                }
+            }
+            val webSearchRes = fetchHtmlCached(searchUrl, "$mainUrl/", useCache = false)
+            if (webSearchRes.code in 200..299 && webSearchRes.text.isNotBlank()) {
+                val doc = Jsoup.parse(webSearchRes.text, webSearchRes.url.ifBlank { searchUrl })
+                val parsed = SoloLatinoMarkup.parseCatalogPage(doc, mainUrl, page, SoloLatinoMediaKind.MOVIE)
+                return newSearchResponseList(parsed.items.map { it.toSearchResponse() }, hasNext = parsed.hasNext)
             }
         }
         return newSearchResponseList(emptyList(), hasNext = false)

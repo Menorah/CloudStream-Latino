@@ -2120,6 +2120,7 @@ internal class SoloLatinoClient(
         referer: String = "${SoloLatinoMarkup.MAIN_URL}/",
         isAjax: Boolean = false,
         allowInteractivePrompt: Boolean = false,
+        allowWebViewFallback: Boolean = true,
     ): SoloLatinoHttpResult = siteGate.withPermit {
         val ctx = appContext
         val skyKiller = skyStreamKillerInterceptor()
@@ -2155,7 +2156,8 @@ internal class SoloLatinoClient(
             }
         }
 
-        if (!isSkyStream &&
+        if (allowWebViewFallback &&
+            !isSkyStream &&
             ctx != null &&
             !SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(code, text) &&
             (code !in 200..299 || SoloLatinoSessionHelper.looksLikeCloudflareChallenge(code, text))
