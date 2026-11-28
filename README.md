@@ -10,6 +10,7 @@ Repositorio de extensiones no oficiales en **español latino (`es-419`)** para C
 - **CinecalidadAM** (películas y series)
 - **CinecalidadMY** (películas)
 - **CinecalidadOrg** (películas, series y anime)
+- **CineHDPlus** (películas, series, anime y colecciones)
 - **Cuevana3v** (películas, series y anime)
 - **GnulaHD** (películas, series y anime)
 - **PeliCineHD** (películas y series)
