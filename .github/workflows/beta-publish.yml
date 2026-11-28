@@ -1,7 +1,7 @@
 name: Publicación beta (prueba en la red del usuario)
 # Publica los complementos en una release "beta" aparte para que el usuario pueda
-# agregar https://github.com/Menorah/CloudStream-Latino/releases/download/beta/repo.json
-# como repositorio en CloudStream. No toca la release oficial "cloudstream".
+# agregar https://github.com/Menorah/Cloudy-Latino/releases/download/beta/repo.json
+# como repositorio en Cloudy / CloudStream. No toca la release oficial "cloudstream".
 on:
   workflow_dispatch:
   push:
@@ -86,10 +86,10 @@ jobs:
               plugin['url'] = plugin['url'].replace('/releases/download/cloudstream/', '/releases/download/beta/')
           pathlib.Path('output/plugins.json').write_text(json.dumps(plugins, ensure_ascii=False))
           repo = json.loads(pathlib.Path('repo.json').read_text())
-          repo['name'] = 'CloudStream Latino (beta)'
-          repo['iconUrl'] = 'https://github.com/Menorah/CloudStream-Latino/releases/download/beta/repo-icon.png'
-          repo['description'] = 'Canal beta de las extensiones CloudStream Latino'
-          repo['pluginLists'] = ['https://github.com/Menorah/CloudStream-Latino/releases/download/beta/plugins.json']
+          repo['name'] = 'Cloudy-Latino (beta)'
+          repo['iconUrl'] = 'https://github.com/Menorah/Cloudy-Latino/releases/download/beta/repo-icon.png'
+          repo['description'] = 'Canal beta de las extensiones Cloudy-Latino'
+          repo['pluginLists'] = ['https://github.com/Menorah/Cloudy-Latino/releases/download/beta/plugins.json']
           pathlib.Path('output/repo.json').write_text(json.dumps(repo, ensure_ascii=False))
           names = {pathlib.Path(p['url']).name for p in plugins}
           expected = {
@@ -106,7 +106,7 @@ jobs:
               assert p.get('language') == 'es-419', p
               icon = p.get('iconUrl') or ''
               assert icon.startswith('https://') and not icon.lower().endswith('.svg'), p
-              prefix = 'https://raw.githubusercontent.com/Menorah/CloudStream-Latino/main/'
+              prefix = 'https://raw.githubusercontent.com/Menorah/Cloudy-Latino/main/'
               if icon.startswith(prefix):
                   asset = pathlib.Path(icon[len(prefix):])
                   assert asset.is_file() and asset.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), (p, asset)
@@ -117,7 +117,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create beta --title "Extensiones CloudStream beta" --notes "Canal beta de las extensiones CloudStream Latino." --prerelease || true
+          gh release create beta --title "Extensiones Cloudy-Latino beta" --notes "Canal beta de las extensiones Cloudy-Latino." --prerelease || true
           gh release upload beta output/* --clobber
           for old in VerAniV2.cs3 Repelis24CZBis.cs3 RePelis24ShopBis.cs3 RePelisHDBis.cs3 CinecalidadAMBis.cs3 CinecalidadMYBis.cs3; do
             gh release delete-asset beta "$old" -y || true

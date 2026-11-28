@@ -38,7 +38,7 @@ subprojects {
 
     cloudstream {
         // when running through github workflow, GITHUB_REPOSITORY should contain current repository name
-        val repo = System.getenv("GITHUB_REPOSITORY") ?: "Menorah/CloudStream-Latino"
+        val repo = System.getenv("GITHUB_REPOSITORY") ?: "Menorah/Cloudy-Latino"
         val parts = repo.split("/", limit = 2)
         setRepo(parts[0], parts[1], "https://github.com/$repo", "https://github.com/$repo/releases/download/cloudstream/%filename%")
     }
