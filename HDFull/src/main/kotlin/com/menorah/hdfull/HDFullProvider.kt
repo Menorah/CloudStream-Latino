@@ -74,11 +74,6 @@ class HDFullProvider(
 
     override val mainPage = mainPageOf(
         mainPage("home:movies-new", "Películas Estreno"),
-        mainPage("ajax:episodes:premiere", "Episodios Estreno", horizontalImages = true),
-        mainPage("ajax:episodes:latest", "Últimos Episodios", horizontalImages = true),
-        mainPage("ajax:episodes:updated", "Episodios Actualizados", horizontalImages = true),
-        mainPage("ajax:episodes:anime", "Anime Estreno", horizontalImages = true),
-        mainPage("ajax:episodes:soap", "Novelas Estreno", horizontalImages = true),
         mainPage("home:movies-updated", "Películas Actualizadas"),
         mainPage("catalog:/peliculas/date", "Películas"),
         mainPage("catalog:/peliculas/imdb_rating", "Películas Mejor Valoradas"),
@@ -102,7 +97,6 @@ class HDFullProvider(
         mainPage("catalog:/tags-peliculas/romance", "Romance"),
         mainPage("catalog:/tags-peliculas/thriller", "Suspenso"),
         mainPage("catalog:/tags-peliculas/horror", "Terror"),
-        mainPage("home:my-shows", "Continuar Viendo"),
     )
 
     private data class CachedText(val text: String, val storedAtMs: Long)
@@ -111,6 +105,7 @@ class HDFullProvider(
     private val htmlCache = ConcurrentHashMap<String, CachedText>()
     private val nextPageUrlCache = ConcurrentHashMap<String, String>()
     private val reloginMutex = Mutex()
+    private val homeMutex = Mutex()
     private val siteGate = Semaphore(4)
     private val seasonGate = Semaphore(4)
 
@@ -344,7 +339,9 @@ class HDFullProvider(
 
         if (data == "home:recommended" || data == "home:popular-movies" || data == "home:popular-shows") {
             if (page > 1) return newHomePageResponse(request, emptyList(), hasNext = false)
-            val resp = fetchSite("$base/", referer = "$base/")
+            val resp = homeMutex.withLock {
+                fetchSite("$base/", referer = "$base/")
+            }
             val cards = HDFullMarkup.parseHomeSection(Jsoup.parse(resp.text, "$base/"), data, base)
             return newHomePageResponse(request, cards.map { it.toSearchResponse() }, hasNext = false)
         }

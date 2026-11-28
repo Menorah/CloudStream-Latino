@@ -346,9 +346,7 @@ internal object HDFullMarkup {
         sectionKey: String,
         baseUrl: String = HDFullAuthHelper.DEFAULT_MAIN_URL,
     ): List<HDFullCatalogCard> {
-        val sections = doc.select("div.breakaway-wrapper")
-        for (sec in sections) {
-            val h3 = sec.selectFirst("h3.section-title") ?: continue
+        for (h3 in doc.select("h3.section-title")) {
             val href = h3.select("a[href]").firstOrNull()?.attr("href").orEmpty().lowercase(Locale.ROOT)
             val text = h3.text().trim().lowercase(Locale.ROOT)
 
@@ -367,10 +365,25 @@ internal object HDFullMarkup {
             }
             if (!matched) continue
 
-            val cards = sec.select("div.home-thumb-item")
-            val out = ArrayList<HDFullCatalogCard>(cards.size)
+            // HDFull places siblings of <h3 class="section-title"> inside the same .span-24 container,
+            // and sometimes multiple sections (e.g. "Películas mas vistas" & "Series mas vistas") share one .span-24!
+            val siblingItems = mutableListOf<Element>()
+            var cur = h3.nextElementSibling()
+            while (cur != null) {
+                if (cur.tagName().equals("h3", ignoreCase = true) || cur.hasClass("section-title")) {
+                    break
+                }
+                if (cur.hasClass("home-thumb-item")) {
+                    siblingItems.add(cur)
+                } else {
+                    siblingItems.addAll(cur.select("div.home-thumb-item"))
+                }
+                cur = cur.nextElementSibling()
+            }
+
+            val out = ArrayList<HDFullCatalogCard>(siblingItems.size)
             val seen = HashSet<String>()
-            for (item in cards) {
+            for (item in siblingItems) {
                 val a = item.selectFirst("a[href]") ?: continue
                 val resolved = resolveUrl(baseUrl, a.attr("href")) ?: continue
                 if (!isSiteUrl(resolved, baseUrl)) continue
