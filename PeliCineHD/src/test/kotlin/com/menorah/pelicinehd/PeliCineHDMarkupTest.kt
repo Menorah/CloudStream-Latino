@@ -627,4 +627,147 @@ class PeliCineHDMarkupTest {
         assertEquals(listOf("hls2", "hls3"), parsedEmbed.streams.map { it.key })
         assertTrue(parsedEmbed.subtitles.isEmpty())
     }
+
+    @Test
+    fun siteClientCoalescesColdStartAndCachesSuccessfulGetResponses() = runBlocking {
+        val httpFailures = java.util.concurrent.atomic.AtomicInteger(0)
+        val httpSuccesses = java.util.concurrent.atomic.AtomicInteger(0)
+        val browserCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        @Volatile var cookie = ""
+        val cookies = object : CookieStore {
+            override fun getCookie(url: String): String = cookie
+            override fun flush() = Unit
+        }
+        val http = object : SiteTransport {
+            override suspend fun get(url: String, headers: Map<String, String>): SiteResponse {
+                return if (headers["Cookie"]?.contains("cf_clearance=fresh") == true) {
+                    httpSuccesses.incrementAndGet()
+                    SiteResponse(200, url, "<html>http:$url</html>")
+                } else {
+                    httpFailures.incrementAndGet()
+                    SiteResponse(403, url, "<title>Just a moment...</title>")
+                }
+            }
+            override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>) =
+                SiteResponse(200, url, "ok")
+        }
+        val browser = object : SiteTransport {
+            override suspend fun get(url: String, headers: Map<String, String>): SiteResponse {
+                browserCalls.incrementAndGet()
+                delay(40)
+                cookie = "cf_clearance=fresh"
+                return SiteResponse(200, url, "<html>browser:$url</html>")
+            }
+            override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>) =
+                SiteResponse(200, url, "ok")
+        }
+
+        val client = SiteClient(http, browser, cookies)
+        val paths = listOf(
+            "/peliculas/", "/series/", "/release/2026/", "/category/accion/",
+            "/category/comedia/", "/category/drama/", "/category/terror/", "/category/aventura/"
+        )
+        val firstPass = coroutineScope {
+            paths.map { p -> async { client.get(site(p)).text } }.awaitAll()
+        }
+        assertEquals(8, firstPass.size)
+        assertEquals(1, browserCalls.get())
+        // Cold-start coalescing ensures only ONE initial 403 probe hit Cloudflare instead of 8 concurrent 403 bursts.
+        assertEquals(1, httpFailures.get())
+        assertEquals(7, httpSuccesses.get())
+
+        // Repeat GETs within TTL must be served directly from memory cache with zero network calls.
+        val cachedPass = coroutineScope {
+            paths.map { p -> async { client.get(site(p)).text } }.awaitAll()
+        }
+        assertEquals(firstPass, cachedPass)
+        assertEquals(1, browserCalls.get())
+        assertEquals(7, httpSuccesses.get())
+    }
+
+    @Test
+    fun siteClientRemembersAlternateUaAndRunsBrowserModeConcurrently() = runBlocking {
+        var cookie = ""
+        val selectedModes = mutableListOf<Boolean>()
+        val inFlight = java.util.concurrent.atomic.AtomicInteger(0)
+        val maxConcurrent = java.util.concurrent.atomic.AtomicInteger(0)
+        val cookies = object : CookieStore {
+            override fun getCookie(url: String): String = cookie
+            override fun flush() = Unit
+        }
+        val http = object : SiteTransport {
+            override suspend fun get(url: String, headers: Map<String, String>) = SiteResponse(403, url, "Forbidden")
+            override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>) = SiteResponse(403, url, "Forbidden")
+        }
+        val primaryBrowser = object : SiteTransport {
+            override suspend fun get(url: String, headers: Map<String, String>) = SiteResponse(403, url, "<div class=\"cf-turnstile\"></div>")
+            override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>) = SiteResponse(403, url, "Forbidden")
+        }
+        val altBrowser = object : SiteTransport {
+            override suspend fun get(url: String, headers: Map<String, String>): SiteResponse {
+                val now = inFlight.incrementAndGet()
+                maxConcurrent.updateAndGet { prev -> maxOf(prev, now) }
+                delay(40)
+                inFlight.decrementAndGet()
+                return SiteResponse(200, url, "<html>${headers["User-Agent"]}:$url</html>")
+            }
+            override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>) = SiteResponse(200, url, "ok")
+        }
+
+        val client = SiteClient(
+            http = http,
+            browser = primaryBrowser,
+            cookies = cookies,
+            userAgent = "RawWvUA",
+            alternateBrowser = altBrowser,
+            alternateUserAgent = "CleanUA",
+            preferAlternateBrowserInitially = false,
+            onBrowserModeSelected = { selectedModes += it },
+        )
+
+        // First call switches to alternateBrowser (and cookies remain blank -> BROWSER mode).
+        val first = client.get(site("/peliculas/")).text
+        assertTrue(first.startsWith("<html>CleanUA:"))
+        assertEquals(listOf(true), selectedModes)
+
+        // Subsequent calls in BROWSER mode must execute concurrently without serializing on cfMutex.
+        val rest = coroutineScope {
+            listOf("/series/", "/category/accion/", "/category/drama/", "/category/terror/").map { p ->
+                async { client.get(site(p)).text }
+            }.awaitAll()
+        }
+        assertTrue(rest.all { it.startsWith("<html>CleanUA:") })
+        assertTrue("Expected concurrent browser calls, got maxConcurrent=${maxConcurrent.get()}", maxConcurrent.get() >= 2)
+
+        // With preferAlternateBrowserInitially=true, starts directly on alternateBrowser without probing primary.
+        var primaryTouched = false
+        val persistedClient = SiteClient(
+            http = http,
+            browser = object : SiteTransport {
+                override suspend fun get(url: String, headers: Map<String, String>): SiteResponse {
+                    primaryTouched = true
+                    return SiteResponse(403, url, "Forbidden")
+                }
+                override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>) =
+                    SiteResponse(403, url, "Forbidden")
+            },
+            cookies = cookies,
+            userAgent = "RawWvUA",
+            alternateBrowser = altBrowser,
+            alternateUserAgent = "CleanUA",
+            preferAlternateBrowserInitially = true,
+        )
+        assertTrue(persistedClient.get(site("/peliculas/")).text.startsWith("<html>CleanUA:"))
+        assertFalse(primaryTouched)
+    }
+
+    @Test
+    fun browserTransportSkippableAssetDetectionGuardsMarkupAndChallengeScripts() {
+        assertTrue(BrowserSiteTransport.isSkippableSiteAsset("/wp-content/uploads/2026/01/poster.webp"))
+        assertTrue(BrowserSiteTransport.isSkippableSiteAsset("/assets/font.woff2?v=1"))
+        assertTrue(BrowserSiteTransport.isSkippableSiteAsset("/img/banner.jpg"))
+        assertFalse(BrowserSiteTransport.isSkippableSiteAsset("/wp-content/themes/torofilm/public/js/main.js"))
+        assertFalse(BrowserSiteTransport.isSkippableSiteAsset("/peliculas/"))
+        assertFalse(BrowserSiteTransport.isSkippableSiteAsset("/wp-admin/admin-ajax.php"))
+    }
 }

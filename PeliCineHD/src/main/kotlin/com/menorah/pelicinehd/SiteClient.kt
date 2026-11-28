@@ -3,7 +3,6 @@ package com.menorah.pelicinehd
 import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebSettings
-import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.net.URI
@@ -32,24 +31,62 @@ internal class SiteClient(
     val userAgent: String = FALLBACK_CHROME_UA,
     private val alternateBrowser: SiteTransport? = null,
     private val alternateUserAgent: String = userAgent,
+    preferAlternateBrowserInitially: Boolean = false,
+    private val onBrowserModeSelected: ((useAlternate: Boolean) -> Unit)? = null,
+    private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
 ) {
+    private enum class TransportMode {
+        UNPROBED,
+        HTTP,
+        BROWSER,
+    }
+
+    private data class CachedResponse(val response: SiteResponse, val storedAtMs: Long)
+
     private val cfMutex = Mutex()
     private val cfGeneration = AtomicInteger(0)
-    private val browserPreferred = ConcurrentHashMap.newKeySet<String>()
+    private val responseCache = ConcurrentHashMap<String, CachedResponse>()
 
     @Volatile
-    private var activeBrowser: SiteTransport = browser
+    private var mode: TransportMode = TransportMode.UNPROBED
 
     @Volatile
-    private var activeUserAgent: String = userAgent
+    private var activeBrowser: SiteTransport =
+        if (preferAlternateBrowserInitially && alternateBrowser != null) alternateBrowser else browser
 
-    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): SiteResponse =
-        execute(
+    @Volatile
+    private var activeUserAgent: String =
+        if (preferAlternateBrowserInitially && alternateBrowser != null) alternateUserAgent else userAgent
+
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): SiteResponse {
+        val cacheable = cacheTtlMs > 0L &&
+            PeliCineHDMarkup.siteUrl(url) &&
+            headers.keys.all { it.equals("Referer", true) }
+        val cacheKey = if (cacheable) "$url|${headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value.orEmpty()}" else null
+        if (cacheKey != null) {
+            val cached = responseCache[cacheKey]
+            if (cached != null && System.currentTimeMillis() - cached.storedAtMs < cacheTtlMs) {
+                return cached.response
+            }
+        }
+
+        val response = execute(
             url,
             headers,
             { h -> http.get(url, h) },
             { t, h -> t.get(url, h) },
         )
+
+        if (cacheKey != null && response.isSuccessful && !looksLikeChallenge(response.text) &&
+            response.text.length <= MAX_CACHE_BODY_CHARS
+        ) {
+            if (responseCache.size >= MAX_CACHE_ENTRIES) {
+                pruneCache(System.currentTimeMillis())
+            }
+            responseCache[cacheKey] = CachedResponse(response, System.currentTimeMillis())
+        }
+        return response
+    }
 
     suspend fun post(
         url: String,
@@ -62,6 +99,19 @@ internal class SiteClient(
         { t, h -> t.post(url, form, h) },
     )
 
+    private fun pruneCache(now: Long) {
+        val it = responseCache.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            if (now - entry.value.storedAtMs >= cacheTtlMs) {
+                it.remove()
+            }
+        }
+        if (responseCache.size >= MAX_CACHE_ENTRIES) {
+            responseCache.clear()
+        }
+    }
+
     private suspend fun execute(
         url: String,
         headers: Map<String, String>,
@@ -69,18 +119,51 @@ internal class SiteClient(
         browserCall: suspend (SiteTransport, Map<String, String>) -> SiteResponse,
     ): SiteResponse {
         if (!PeliCineHDMarkup.siteUrl(url)) return httpCall(headers)
-        val host = URI(url).host.lowercase()
 
-        if (host in browserPreferred) {
-            val attempt = tryBrowserModes(headers, browserCall)
-            val response = attempt.response
-            if (response != null && response.isSuccessful && !isChallengeResponse(response)) {
-                runCatching { cookies.flush() }
-                return response
+        // Coalesce initial cold-start probing so 25+ home sections don't fire simultaneous 403 bursts.
+        if (mode == TransportMode.UNPROBED) {
+            val probedResult: SiteResponse? = cfMutex.withLock {
+                if (mode != TransportMode.UNPROBED) {
+                    null
+                } else {
+                    val cookieBefore = runCatching { cookies.getCookie(url) }.getOrNull().orEmpty()
+                    val hadClearanceBefore = cookieBefore.contains("cf_clearance")
+                    val initialHttp = attemptResult {
+                        httpCall(withHttpHeaders(headers, cookieBefore, activeUserAgent))
+                    }
+                    val initialResponse = initialHttp.getOrNull()
+                    if (initialResponse != null && !needsBrowserFallback(initialResponse)) {
+                        mode = TransportMode.HTTP
+                        initialResponse
+                    } else {
+                        solveWithBrowserLocked(
+                            url = url,
+                            headers = headers,
+                            cookieBefore = cookieBefore,
+                            hadClearanceBefore = hadClearanceBefore,
+                            initialHttp = initialHttp,
+                            initialResponse = initialResponse,
+                            browserCall = browserCall,
+                        )
+                    }
+                }
             }
-            browserPreferred.remove(host)
+            if (probedResult != null) return probedResult
         }
 
+        // Fast-path parallel browser session mode (no cfMutex contention across parallel fetches).
+        if (mode == TransportMode.BROWSER) {
+            val attempt = tryBrowserModes(headers, browserCall)
+            val response = attempt.response
+            if (response != null && !needsBrowserFallback(response)) {
+                return response
+            }
+            // Challenge re-appeared or session expired: fall through to coordinated re-solve below.
+            val genBefore = cfGeneration.get()
+            return recoverInMutexOrRetry(url, headers, genBefore, httpCall, browserCall)
+        }
+
+        // Fast-path parallel HTTP mode (reusing cf_clearance cookies outside cfMutex).
         val genBefore = cfGeneration.get()
         val cookieHeaderBefore = runCatching { cookies.getCookie(url) }.getOrNull().orEmpty()
         val hadClearanceBefore = cookieHeaderBefore.contains("cf_clearance")
@@ -90,52 +173,134 @@ internal class SiteClient(
             return initialResponse
         }
 
-        return cfMutex.withLock {
-            if (host in browserPreferred) {
-                val attempt = tryBrowserModes(headers, browserCall)
-                val response = attempt.response
-                if (response != null && response.isSuccessful && !isChallengeResponse(response)) {
-                    runCatching { cookies.flush() }
-                    return@withLock response
+        var retryParallelHttp = false
+        var switchParallelBrowser = false
+        val lockedResult: SiteResponse? = cfMutex.withLock {
+            when {
+                mode == TransportMode.BROWSER -> {
+                    switchParallelBrowser = true
+                    null
                 }
-                browserPreferred.remove(host)
-            }
-
-            if (cfGeneration.get() != genBefore && host !in browserPreferred) {
-                val freshCookie = runCatching { cookies.getCookie(url) }.getOrNull().orEmpty()
-                val retriedHttp = attemptResult { httpCall(withHttpHeaders(headers, freshCookie, activeUserAgent)) }.getOrNull()
-                if (retriedHttp != null && !needsBrowserFallback(retriedHttp)) {
-                    return@withLock retriedHttp
+                cfGeneration.get() != genBefore -> {
+                    retryParallelHttp = true
+                    null
                 }
-                if (freshCookie.contains("cf_clearance")) {
-                    browserPreferred.add(host)
-                }
+                else -> solveWithBrowserLocked(
+                    url = url,
+                    headers = headers,
+                    cookieBefore = cookieHeaderBefore,
+                    hadClearanceBefore = hadClearanceBefore,
+                    initialHttp = initialHttp,
+                    initialResponse = initialResponse,
+                    browserCall = browserCall,
+                )
             }
-
-            val browserOutcome = tryBrowserModes(headers, browserCall)
-            val fromBrowser = browserOutcome.response
-            if (fromBrowser != null && !needsBrowserFallback(fromBrowser)) {
-                runCatching { cookies.flush() }
-                cfGeneration.incrementAndGet()
-                val freshCookie = runCatching { cookies.getCookie(url) }.getOrNull().orEmpty()
-                if (hadClearanceBefore || freshCookie.isBlank()) {
-                    // HTTP already failed even with clearance (or WebView didn't export cookies): stay on WebView.
-                    browserPreferred.add(host)
-                }
-                return@withLock fromBrowser
-            }
-
-            if (fromBrowser != null) {
-                return@withLock fromBrowser
-            }
-            val browserError = browserOutcome.error
-            if (browserError != null && (initialResponse == null || needsBrowserFallback(initialResponse))) {
-                throw browserError
-            }
-            initialResponse
-                ?: initialHttp.exceptionOrNull()?.let { throw it }
-                ?: throw IllegalStateException("No se pudo conectar con PeliCineHD desde la aplicación.")
         }
+        if (lockedResult != null) return lockedResult
+
+        if (switchParallelBrowser) {
+            val attempt = tryBrowserModes(headers, browserCall)
+            val response = attempt.response
+            if (response != null && !needsBrowserFallback(response)) {
+                return response
+            }
+            return recoverInMutexOrRetry(url, headers, cfGeneration.get(), httpCall, browserCall)
+        }
+
+        if (retryParallelHttp) {
+            val freshCookie = runCatching { cookies.getCookie(url) }.getOrNull().orEmpty()
+            val retriedHttp = attemptResult {
+                httpCall(withHttpHeaders(headers, freshCookie, activeUserAgent))
+            }.getOrNull()
+            if (retriedHttp != null && !needsBrowserFallback(retriedHttp)) {
+                return retriedHttp
+            }
+            return recoverInMutexOrRetry(url, headers, cfGeneration.get(), httpCall, browserCall)
+        }
+
+        throw IllegalStateException("No se pudo conectar con PeliCineHD desde la aplicación.")
+    }
+
+    private suspend fun recoverInMutexOrRetry(
+        url: String,
+        headers: Map<String, String>,
+        genAtFailure: Int,
+        httpCall: suspend (Map<String, String>) -> SiteResponse,
+        browserCall: suspend (SiteTransport, Map<String, String>) -> SiteResponse,
+    ): SiteResponse {
+        var useBrowserParallel = false
+        var useHttpParallel = false
+        val solved: SiteResponse? = cfMutex.withLock {
+            if (cfGeneration.get() != genAtFailure) {
+                if (mode == TransportMode.BROWSER) {
+                    useBrowserParallel = true
+                } else {
+                    useHttpParallel = true
+                }
+                null
+            } else {
+                val cookieBefore = runCatching { cookies.getCookie(url) }.getOrNull().orEmpty()
+                val hadClearanceBefore = cookieBefore.contains("cf_clearance")
+                solveWithBrowserLocked(
+                    url = url,
+                    headers = headers,
+                    cookieBefore = cookieBefore,
+                    hadClearanceBefore = hadClearanceBefore,
+                    initialHttp = null,
+                    initialResponse = null,
+                    browserCall = browserCall,
+                )
+            }
+        }
+        if (solved != null) return solved
+
+        if (useBrowserParallel) {
+            val attempt = tryBrowserModes(headers, browserCall)
+            attempt.response?.let { return it }
+            attempt.error?.let { throw it }
+        }
+        if (useHttpParallel) {
+            val freshCookie = runCatching { cookies.getCookie(url) }.getOrNull().orEmpty()
+            val retried = attemptResult { httpCall(withHttpHeaders(headers, freshCookie, activeUserAgent)) }
+            retried.getOrNull()?.let { return it }
+            retried.exceptionOrNull()?.let { throw it }
+        }
+        throw IllegalStateException("No se pudo conectar con PeliCineHD desde la aplicación.")
+    }
+
+    private suspend fun solveWithBrowserLocked(
+        url: String,
+        headers: Map<String, String>,
+        cookieBefore: String,
+        hadClearanceBefore: Boolean,
+        initialHttp: Result<SiteResponse>?,
+        initialResponse: SiteResponse?,
+        browserCall: suspend (SiteTransport, Map<String, String>) -> SiteResponse,
+    ): SiteResponse {
+        val browserOutcome = tryBrowserModes(headers, browserCall)
+        val fromBrowser = browserOutcome.response
+        if (fromBrowser != null && !needsBrowserFallback(fromBrowser)) {
+            runCatching { cookies.flush() }
+            cfGeneration.incrementAndGet()
+            val freshCookie = runCatching { cookies.getCookie(url) }.getOrNull().orEmpty()
+            val shouldStayInBrowser =
+                freshCookie.isBlank() ||
+                    !freshCookie.contains("cf_clearance") ||
+                    (hadClearanceBefore && freshCookie == cookieBefore)
+            mode = if (shouldStayInBrowser) TransportMode.BROWSER else TransportMode.HTTP
+            return fromBrowser
+        }
+
+        if (fromBrowser != null) {
+            return fromBrowser
+        }
+        val browserError = browserOutcome.error
+        if (browserError != null && (initialResponse == null || needsBrowserFallback(initialResponse))) {
+            throw browserError
+        }
+        return initialResponse
+            ?: initialHttp?.exceptionOrNull()?.let { throw it }
+            ?: throw IllegalStateException("No se pudo conectar con PeliCineHD desde la aplicación.")
     }
 
     private data class BrowserAttempt(val response: SiteResponse?, val error: Throwable?)
@@ -160,6 +325,7 @@ internal class SiteClient(
             if (secondaryRes != null && !needsBrowserFallback(secondaryRes)) {
                 activeBrowser = secondary
                 activeUserAgent = secondaryUa
+                onBrowserModeSelected?.invoke(secondary !== browser)
                 return BrowserAttempt(secondaryRes, null)
             }
             return BrowserAttempt(
@@ -205,7 +371,13 @@ internal class SiteClient(
     }
 
     companion object {
-        const val REQUEST_SECONDS = 15L
+        const val REQUEST_SECONDS = 10L
+        const val DEFAULT_CACHE_TTL_MS = 120_000L
+        private const val MAX_CACHE_ENTRIES = 96
+        private const val MAX_CACHE_BODY_CHARS = 1_500_000
+        private const val PREFS_NAME = "pelicinehd_client_prefs"
+        private const val KEY_PREFER_CLEAN_UA = "prefer_clean_ua"
+
         const val FALLBACK_CHROME_UA =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
@@ -233,10 +405,6 @@ internal class SiteClient(
                 text.contains("Checking your browser", true) ||
                 text.contains("Comprobando tu navegador", true)
 
-        private fun isChallengeResponse(response: SiteResponse): Boolean =
-            (response.code in listOf(403, 429, 503) || response.isSuccessful) &&
-                looksLikeChallenge(response.text)
-
         private fun needsBrowserFallback(response: SiteResponse): Boolean =
             response.code in listOf(403, 429, 503) || looksLikeChallenge(response.text)
 
@@ -247,6 +415,9 @@ internal class SiteClient(
                 ?.takeIf { it.isNotBlank() }
             val defaultUa = rawUa ?: FALLBACK_CHROME_UA
             val cleanUa = cleanBrowserUserAgent(rawUa)
+            val prefs = runCatching { appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
+            val preferCleanUa = prefs?.getBoolean(KEY_PREFER_CLEAN_UA, false) ?: false
+
             val cookieStore = object : CookieStore {
                 override fun getCookie(url: String): String? =
                     runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
@@ -267,10 +438,21 @@ internal class SiteClient(
                 }
             }
             // Start with native WebView UA (consistent with Sec-CH-UA / navigator.userAgentData);
-            // keep stripped `; wv` mode as fallback if a WAF rule rejects `; wv` explicitly.
+            // keep stripped `; wv` mode as fallback and remember whichever mode succeeded.
             val primaryBrowser = BrowserSiteTransport(appCtx, userAgent = null)
             val backupBrowser = if (cleanUa != defaultUa) BrowserSiteTransport(appCtx, userAgent = cleanUa) else null
-            return SiteClient(http, primaryBrowser, cookieStore, defaultUa, backupBrowser, cleanUa)
+            return SiteClient(
+                http = http,
+                browser = primaryBrowser,
+                cookies = cookieStore,
+                userAgent = defaultUa,
+                alternateBrowser = backupBrowser,
+                alternateUserAgent = cleanUa,
+                preferAlternateBrowserInitially = preferCleanUa,
+                onBrowserModeSelected = { useAlt ->
+                    prefs?.edit()?.putBoolean(KEY_PREFER_CLEAN_UA, useAlt)?.apply()
+                },
+            )
         }
     }
 }
