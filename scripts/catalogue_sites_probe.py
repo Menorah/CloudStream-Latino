@@ -13,7 +13,6 @@ PAGES = {
  '123pelispop': ('https://123pelispop.pro/', 'https://123pelispop.pro/pelicula/iron-man-m1726e/'),
  'cuevana3me': ('https://cuevana3me.info/', 'https://cuevana3me.info/pelicula/en-el-corazon-de-la-bestia-11263337Z/ver.html'),
  'pelisplus-to': ('https://pelisplus-to.com/inicio/', 'https://pelisplus-to.com/peliculas/en-el-corazon-de-la-bestia-A1263337Bx2/ver/'),
- 'sololatino': ('https://sololatino.net/', 'https://sololatino.net/serie/black-clover/temporada-1/episodio-1'),
  'poseidon': ('https://www.poseidonhd2.co/', 'https://www.poseidonhd2.co/pelicula/9909/mentes-peligrosas'),
  'cinecalidad-my': ('https://www.cinecalidad.my/', 'https://www.cinecalidad.my/pelicula/hermanastras-2026-online-descarga/'),
  'cinecalidad-am': ('https://www.cinecalidad.am/', 'https://www.cinecalidad.am/ver-pelicula/madden/'),
