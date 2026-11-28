@@ -11,14 +11,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Probe live cinehdplus.org, player.php, goto.php, APIs & sitemap samples
+      - name: Inspect raw HTML of player.php, goto.php, and additional sitemap hosts
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import base64, http.cookiejar, json, os, re, subprocess, tarfile, urllib.error, urllib.parse, urllib.request
+          import base64, http.cookiejar, json, os, re, subprocess, tarfile, urllib.error, urllib.request
           from collections import Counter
           from pathlib import Path
 
@@ -30,130 +30,98 @@ jobs:
                   return None
 
           opener_noredir = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj), NoRedirect)
-          opener_follow = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
 
-          def fetch(url, referer=None, follow=True):
+          def fetch(url, referer=None, data=None, extra_headers=None):
               hdrs = {'User-Agent': UA, 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8'}
               if referer:
                   hdrs['Referer'] = referer
-              req = urllib.request.Request(url, headers=hdrs)
-              op = opener_follow if follow else opener_noredir
+              if extra_headers:
+                  hdrs.update(extra_headers)
+              req = urllib.request.Request(url, data=data, headers=hdrs)
               try:
-                  with op.open(req, timeout=25) as r:
+                  with opener_noredir.open(req, timeout=25) as r:
                       return r.status, dict(r.headers), r.geturl(), r.read()
               except urllib.error.HTTPError as e:
                   return e.code, dict(e.headers), e.geturl(), e.read()
               except Exception as e:
                   return -1, {}, url, repr(e).encode()
 
-          work = Path('/tmp/live_probe')
+          work = Path('/tmp/player_dump')
           work.mkdir(parents=True, exist_ok=True)
-          report = []
 
-          # 1. Test /wp-json/api_v1/buscar/, /episodios/, /coleccion-283608/..., pagination
-          endpoints = [
-              ('api_search.json', 'https://cinehdplus.org/wp-json/api_v1/buscar/?keyword=avengers', 'https://cinehdplus.org/'),
-              ('api_search_king.json', 'https://cinehdplus.org/wp-json/api_v1/buscar/?keyword=king', 'https://cinehdplus.org/'),
-              ('episodios.html', 'https://cinehdplus.org/episodios/', 'https://cinehdplus.org/'),
-              ('episodios_p2.html', 'https://cinehdplus.org/episodios/page/2/', 'https://cinehdplus.org/'),
-              ('coleccion.html', 'https://cinehdplus.org/coleccion-283608/spider-man-un-nuevo-universo-coleccion/', 'https://cinehdplus.org/colecciones/'),
-              ('search_p2.html', 'https://cinehdplus.org/search/the+king/page/2/', 'https://cinehdplus.org/'),
-              ('movies_p2.html', 'https://cinehdplus.org/peliculas/page/2/', 'https://cinehdplus.org/peliculas/'),
-              ('populares.html', 'https://cinehdplus.org/populares/', 'https://cinehdplus.org/'),
-              ('favicon.png', 'https://cinehdplus.org/wp-content/uploads/2021/11/favicon.png', 'https://cinehdplus.org/'),
-              ('logo.svg', 'https://cinehdplus.org/wp-content/themes/revomovies/assets/img/logo-cinehdplus-navidad.svg', 'https://cinehdplus.org/'),
-          ]
-          for fname, url, ref in endpoints:
-              st, hdrs, final, body = fetch(url, ref)
-              (work / fname).write_bytes(body)
-              line = f'EP {fname}: status={st} len={len(body)} final={final}'
-              report.append(line)
-              print(line)
+          # Fetch movie page + raw player.php for El camino del pequeño guerrero + Rammstein
+          page_url = 'https://cinehdplus.org/pelicula-283562/el-camino-del-pequeno-guerrero/'
+          st, _, _, b = fetch(page_url, 'https://cinehdplus.org/')
+          txt = b.decode('utf-8', errors='replace')
+          tabs = []
+          for m in re.finditer(r'<button[^>]+class="[^"]*player-tab[^"]*"[^>]*>', txt):
+              attrs = dict(re.findall(r'([a-zA-Z0-9_-]+)="([^"]*)"', m.group(0)))
+              if attrs.get('data-type') == 'server':
+                  tabs.append(attrs)
 
-          # 2. Fetch live movie & episode pages and trace ALL player-tab -> player.php -> goto.php
-          sample_pages = [
-              'https://cinehdplus.org/pelicula-283562/el-camino-del-pequeno-guerrero/',
-              'https://cinehdplus.org/pelicula-283431/rammstein-live-in-mexico-city/',
-              'https://cinehdplus.org/episodio-283423/obi-wan-kenobi-1x6/',
-              'https://cinehdplus.org/episodio-283035/el-senor-de-los-anillos-los-anillos-de-poder-3x6/',
-          ]
-          # Also grab 12 recent movie/episode URLs from home.html
-          _, _, _, home_bytes = fetch('https://cinehdplus.org/')
-          home_txt = home_bytes.decode('utf-8', errors='replace')
-          extra_movies = list(dict.fromkeys(re.findall(r'https://cinehdplus\.org/pelicula-\d+/[^"\s<>]+/', home_txt)))[:6]
-          extra_eps = list(dict.fromkeys(re.findall(r'https://cinehdplus\.org/episodio-\d+/[^"\s<>]+/', home_txt)))[:4]
-          extra_series = list(dict.fromkeys(re.findall(r'https://cinehdplus\.org/series-tv-\d+/[^"\s<>]+/', home_txt)))[:3]
+          print(f'Movie tabs found: {len(tabs)}')
+          raw_dumps = []
+          for i, t in enumerate(tabs[:6]):
+              du = t.get('data-url', '')
+              if du.startswith('//'):
+                  du = 'https:' + du
+              p_st, p_hdr, p_fin, p_body = fetch(du, page_url)
+              p_txt = p_body.decode('utf-8', errors='replace')
+              (work / f'player_{i}_{t.get("data-domain")}.html').write_text(p_txt)
+              # Also try direct goto.php by swapping player.php -> goto.php!
+              direct_goto = du.replace('/ir/player.php', '/ir/goto.php')
+              g_st, g_hdr, g_fin, g_body = fetch(direct_goto, du)
+              g_txt = g_body.decode('utf-8', errors='replace')
+              (work / f'goto_direct_{i}_{t.get("data-domain")}.html').write_text(g_txt)
+              raw_dumps.append({
+                  'domain': t.get('data-domain'),
+                  'lang': t.get('data-lang'),
+                  'player_url': du,
+                  'player_status': p_st,
+                  'player_headers': p_hdr,
+                  'player_len': len(p_txt),
+                  'player_sample': p_txt[:1500],
+                  'goto_direct_url': direct_goto,
+                  'goto_direct_status': g_st,
+                  'goto_direct_headers': g_hdr,
+                  'goto_direct_len': len(g_txt),
+                  'goto_direct_sample': g_txt[:1500],
+              })
+              print(f'TAB {i} {t.get("data-domain")}: p_st={p_st} len={len(p_txt)} | goto_direct_st={g_st} loc={g_hdr.get("Location") or g_hdr.get("location")} len={len(g_txt)}')
 
-          domains_seen = Counter()
-          langs_seen = Counter()
-          traces = []
+          # Also check 20 URLs from movies-sitemap26 & tvshows-sitemap to list ALL data-domain values across older/newer posts!
+          all_domains = Counter()
+          sample_urls = []
+          for sm_url in ['https://cinehdplus.org/movies-sitemap28.xml', 'https://cinehdplus.org/tvshows-sitemap.xml', 'https://cinehdplus.org/episodes-sitemap15.xml']:
+              sm_st, _, _, sm_b = fetch(sm_url)
+              locs = re.findall(r'<loc>(https://cinehdplus\.org/[^<]+)</loc>', sm_b.decode('utf-8', errors='replace'))
+              print(f'Sitemap {sm_url}: status={sm_st} locs={len(locs)}')
+              for u in locs[:6]:
+                  if '/series-tv-' in u:
+                      # grab first episode from series
+                      _, _, _, sb = fetch(u)
+                      eps = re.findall(r'href="(https://cinehdplus\.org/episodio-\d+/[^"]+)"', sb.decode('utf-8', errors='replace'))
+                      if eps:
+                          sample_urls.append(eps[0])
+                  else:
+                      sample_urls.append(u)
 
-          for page_url in sample_pages + extra_movies + extra_eps:
-              st, _, _, b = fetch(page_url, 'https://cinehdplus.org/')
-              txt = b.decode('utf-8', errors='replace')
-              tabs = []
-              for m in re.finditer(r'<button[^>]+class="[^"]*player-tab[^"]*"[^>]*>', txt):
-                  attrs = dict(re.findall(r'([a-zA-Z0-9_-]+)="([^"]*)"', m.group(0)))
-                  if attrs.get('data-type') == 'server':
-                      tabs.append(attrs)
-                      domains_seen[attrs.get('data-domain', '')] += 1
-                      langs_seen[attrs.get('data-lang', '')] += 1
-              print(f'PAGE {page_url}: status={st} server_tabs={len(tabs)}')
-              for t in tabs[:6] if page_url in sample_pages else tabs[:2]:
-                  du = t.get('data-url', '')
-                  if du.startswith('//'):
-                      du = 'https:' + du
-                  p_st, p_hdr, p_fin, p_body = fetch(du, page_url, follow=False)
-                  p_txt = p_body.decode('utf-8', errors='replace')
-                  gm = re.search(r'href="(https?://[^"]*goto\.php[^"]*)"', p_txt)
-                  goto_url = gm.group(1) if gm else None
-                  g_st, g_loc, g_body_head = None, None, ''
-                  if goto_url:
-                      g_st, g_hdr, g_fin, g_body = fetch(goto_url, du, follow=False)
-                      g_loc = g_hdr.get('Location') or g_hdr.get('location')
-                      g_body_head = g_body.decode('utf-8', errors='replace')[:400]
-                  traces.append({
-                      'page': page_url,
-                      'domain': t.get('data-domain'),
-                      'lang': t.get('data-lang'),
-                      'player_url': du,
-                      'player_status': p_st,
-                      'player_loc': p_hdr.get('Location') or p_hdr.get('location'),
-                      'goto_url': goto_url,
-                      'goto_status': g_st,
-                      'goto_location': g_loc,
-                      'goto_body_head': g_body_head,
-                  })
+          for su in sample_urls:
+              _, _, _, sb = fetch(su)
+              stxt = sb.decode('utf-8', errors='replace')
+              for dm in re.findall(r'data-domain="([^"]+)"', stxt):
+                  all_domains[dm] += 1
 
-          # 3. Also inspect live series page & sitemap samples
-          series_dumps = {}
-          for su in extra_series:
-              st, _, _, b = fetch(su, 'https://cinehdplus.org/')
-              series_dumps[su] = {'status': st, 'len': len(b), 'episodes_count': len(re.findall(r'/episodio-\d+/', b.decode('utf-8', errors='replace')))}
+          print('ALL SITEMAP SAMPLE DOMAINS:', dict(all_domains))
+          (work / 'raw_dumps.json').write_text(json.dumps({'raw_dumps': raw_dumps, 'all_domains': dict(all_domains)}, indent=2))
 
-          summary = {
-              'report': report,
-              'domains_seen': dict(domains_seen),
-              'langs_seen': dict(langs_seen),
-              'traces': traces,
-              'series_dumps': series_dumps,
-              'extra_movies': extra_movies,
-              'extra_eps': extra_eps,
-              'extra_series': extra_series,
-          }
-          (work / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2))
-          print('DOMAINS:', dict(domains_seen))
-          print('LANGS:', dict(langs_seen))
-          for tr in traces[:16]:
-              print('TRACE:', tr['domain'], tr['lang'], '-> p:', tr['player_status'], '-> g:', tr['goto_status'], tr['goto_location'])
-
-          bundle = Path('/tmp/live_probe.tar.gz')
+          bundle = Path('/tmp/player_dump.tar.gz')
           with tarfile.open(bundle, 'w:gz') as tf:
-              tf.add(work, arcname='live_probe')
+              tf.add(work, arcname='player_dump')
           bundle_bytes = bundle.read_bytes()
           payload_file = Path('/tmp/blob_payload.json')
           payload_file.write_bytes(json.dumps({'content': base64.b64encode(bundle_bytes).decode('ascii'), 'encoding': 'base64'}).encode('utf-8'))
           out = subprocess.check_output(['gh', 'api', '--method', 'POST', f'/repos/{os.environ["REPO"]}/git/blobs', '--input', str(payload_file)], text=True)
           blob_sha = json.loads(out)['sha']
-          print(f'::notice::LIVE_BLOB_SHA={blob_sha} SIZE={len(bundle_bytes)}')
+          print(f'::notice::DUMP_BLOB_SHA={blob_sha} SIZE={len(bundle_bytes)}')
           PY
