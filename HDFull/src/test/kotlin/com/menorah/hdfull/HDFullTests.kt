@@ -210,7 +210,9 @@ class HDFullTests {
                 <div class="show-overview-text" itemprop="description">
                   Odiseo emprende un largo viaje de regreso a Ítaca.<br>
                   <span>Elenco:</span>
-                  <a href="https://hdfull.org/buscar/actor/Matt%20Damon" itemprop="actor"><span itemprop="name">Matt Damon</span></a>
+                  <a href="https://hdfull.org/buscar/actor/Matt%20Damon" itemprop="actor"><span itemprop="name">Matt Damon</span></a>,
+                  <a href="https://hdfull.org/buscar/actor/Tom%20Holland" itemprop="actor"><span itemprop="name">Tom Holland</span></a>,
+                  <a href="https://hdfull.org/buscar/actor/Anne%20Hathaway" itemprop="actor"><span itemprop="name">Anne Hathaway</span></a>, , ,
                 </div>
               </div>
             </div>
@@ -222,9 +224,49 @@ class HDFullTests {
         assertEquals(2026, movie.year)
         assertEquals(8.8, movie.rating10 ?: 0.0, 0.01)
         assertEquals("Odiseo emprende un largo viaje de regreso a Ítaca.", movie.plot)
-        assertEquals(listOf("Matt Damon"), movie.actors)
+        assertFalse(movie.plot!!.endsWith(","))
+        assertEquals(listOf("Matt Damon", "Tom Holland", "Anne Hathaway"), movie.actors)
         assertEquals("Christopher Nolan", movie.director)
         assertEquals("https://www.imdb.com/title/tt33764258", movie.imdbUrl)
+
+        // Single-season / empty #season-list show still preserves showId and showPermalink for AJAX fallback
+        val sinGlutenHtml = """
+            <html><body>
+            <script>var sid = '99112';</script>
+            <div class="summary-overlay-wrapper" itemscope itemtype="http://schema.org/TVSeries">
+              <div id="summary-title" itemprop="name">Sin gluten</div>
+              <div class="show-overview-text" itemprop="description">
+                Un chef con problemas debe reinventarse.<br>
+                <span>Elenco:</span>
+                <a href="https://hdfull.org/buscar/actor/Diego%20Martin" itemprop="actor"><span itemprop="name">Diego Martín</span></a>, , ,
+              </div>
+            </div>
+            <ul id="season-list">
+              <li class="noleftmargin current"><a href="https://hdfull.org/serie/sin-gluten">Todas las temporadas</a></li>
+            </ul>
+            </body></html>
+        """.trimIndent()
+        val sinGluten = HDFullMarkup.parseDetail(Jsoup.parse(sinGlutenHtml, "https://hdfull.org/serie/sin-gluten"), "https://hdfull.org/serie/sin-gluten")
+        assertEquals("99112", sinGluten.showId)
+        assertEquals("sin-gluten", sinGluten.showPermalink)
+        assertEquals("Un chef con problemas debe reinventarse.", sinGluten.plot)
+        assertTrue(sinGluten.seasons.isEmpty())
+
+        // Episodes returned by action=season even without permalink/show nested object resolve cleanly via fallbacks
+        val seasonJsonWithoutShow = """
+            [{"id":"7771","season":"1","episode":"1","thumbnail":"ethumb_sg_1.jpg","languages":["ESP"],"title":{"es":"Piloto"}}]
+        """.trimIndent()
+        val parsedFallback = HDFullMarkup.parseEpisodesJson(
+            jsonText = seasonJsonWithoutShow,
+            baseUrl = "https://hdfull.org",
+            uiLanguage = "es",
+            fallbackPermalink = "sin-gluten",
+            fallbackShowTitle = "Sin gluten",
+        )
+        assertEquals(1, parsedFallback.size)
+        assertEquals("https://hdfull.org/serie/sin-gluten/temporada-1/episodio-1", parsedFallback[0].episodeUrl)
+        assertEquals("Piloto", parsedFallback[0].episodeTitle)
+        assertEquals("Sin gluten", parsedFallback[0].showTitle)
 
         val seriesHtml = """
             <html><body>

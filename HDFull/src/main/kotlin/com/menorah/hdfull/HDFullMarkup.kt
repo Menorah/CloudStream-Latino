@@ -63,6 +63,8 @@ internal data class HDFullDetailData(
     val kind: HDFullMediaKind,
     val title: String,
     val url: String,
+    val showId: String? = null,
+    val showPermalink: String? = null,
     val posterUrl: String?,
     val backdropUrl: String?,
     val plot: String?,
@@ -109,8 +111,10 @@ internal object HDFullMarkup {
     )
 
     private val BG_URL_REGEX = Regex("""url\(\s*['"]?([^)'"\s]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
-    private val SID_REGEX = Regex("""var\s+sid\s*=\s*['"](\d+)['"]\s*;?""")
-    private val SSID_REGEX = Regex("""var\s+ssid\s*=\s*['"](\d+)['"]\s*;?""")
+    private val SID_REGEX = Regex("""\bvar\s+sid\s*=\s*['"]?(\d+)['"]?\s*;?""")
+    private val SSID_REGEX = Regex("""\bvar\s+ssid\s*=\s*['"]?([A-Za-z0-9_-]+)['"]?\s*;?""")
+    private val SEASON_NUM_URL_REGEX = Regex("""/(?:temporada|season)-(\d+)(?:[/?#]|$)""", RegexOption.IGNORE_CASE)
+    private val SHOW_SLUG_REGEX = Regex("""/(?:serie|show)/([^/?#]+)""", RegexOption.IGNORE_CASE)
     private val SEASON_EP_REGEX = Regex("""(\d+)\s*[xX]\s*(\d+)""")
     private val EPISODE_URL_REGEX = Regex("""/(?:temporada|season)-(\d+)/(?:episodio|episode)-(\d+)""", RegexOption.IGNORE_CASE)
     private val YEAR_URL_REGEX = Regex("""/buscar/year/(\d{4})""", RegexOption.IGNORE_CASE)
@@ -465,10 +469,19 @@ internal object HDFullMarkup {
         return ""
     }
 
+    fun extractShowId(html: String): String? =
+        SID_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun extractShowPermalink(url: String): String? =
+        SHOW_SLUG_REGEX.find(url)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+
     fun parseEpisodesJson(
         jsonText: String,
         baseUrl: String = HDFullAuthHelper.DEFAULT_MAIN_URL,
         uiLanguage: String = "es",
+        fallbackPermalink: String = "",
+        fallbackShowTitle: String = "",
+        fallbackSeason: Int? = null,
     ): List<HDFullEpisodeRecord> {
         val trimmed = jsonText.trim()
         if (!trimmed.startsWith("[")) return emptyList()
@@ -476,20 +489,27 @@ internal object HDFullMarkup {
         if (!root.isArray) return emptyList()
 
         val out = ArrayList<HDFullEpisodeRecord>(root.size())
-        for (node in root) {
-            val season = node.path("season").asText("").toIntOrNull()
+        for ((idx, node) in root.withIndex()) {
+            val rawSeason = node.path("season").asText("").trim()
+            val season = rawSeason.toIntOrNull()
                 ?: node.path("season").asInt(-1).takeIf { it >= 0 }
+                ?: Regex("""\d+""").find(rawSeason)?.value?.toIntOrNull()
+                ?: fallbackSeason
                 ?: continue
-            val episode = node.path("episode").asText("").toIntOrNull()
+            val rawEpisode = node.path("episode").asText("").trim()
+            val episode = rawEpisode.toIntOrNull()
                 ?: node.path("episode").asInt(-1).takeIf { it >= 0 }
-                ?: continue
+                ?: Regex("""\d+""").find(rawEpisode)?.value?.toIntOrNull()
+                ?: (idx + 1)
             val showNode = node.path("show")
             val permalink = node.path("permalink").asText("").trim()
                 .ifEmpty { showNode.path("permalink").asText("").trim() }
+                .ifEmpty { fallbackPermalink.trim() }
             if (permalink.isEmpty()) continue
 
             val showTitle = extractLocalizedTitle(showNode.path("title"), uiLanguage)
                 .ifEmpty { extractLocalizedTitle(node.path("show_title"), uiLanguage) }
+                .ifEmpty { fallbackShowTitle.trim() }
                 .ifEmpty { permalink.replace('-', ' ') }
             val epTitle = extractLocalizedTitle(node.path("title"), uiLanguage)
                 .ifEmpty { "Episodio $episode" }
@@ -525,7 +545,7 @@ internal object HDFullMarkup {
     }
 
     fun parseSeasonContext(html: String): Pair<String, String>? {
-        val sid = SID_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim() ?: return null
+        val sid = extractShowId(html) ?: return null
         val ssid = SSID_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim() ?: return null
         return sid to ssid
     }
@@ -604,6 +624,34 @@ internal object HDFullMarkup {
         )
     }
 
+    private fun extractCleanPlot(doc: Document): String? {
+        val overview = doc.selectFirst(".show-overview-text") ?: return null
+        val clone = overview.clone()
+        val cutoffNode = clone.children().firstOrNull { child ->
+            val tag = child.tagName().lowercase(Locale.ROOT)
+            val txt = child.text().trim().lowercase(Locale.ROOT)
+            (tag == "span" && (txt.startsWith("elenco") || txt.startsWith("stars") || txt.startsWith("cast") || txt.startsWith("reparto"))) ||
+                child.attr("itemprop").equals("actor", ignoreCase = true) ||
+                "/buscar/actor/" in child.attr("href").lowercase(Locale.ROOT)
+        }
+        if (cutoffNode != null) {
+            var cur: org.jsoup.nodes.Node? = cutoffNode
+            while (cur != null) {
+                val next = cur.nextSibling()
+                cur.remove()
+                cur = next
+            }
+        } else {
+            clone.select("span, a[itemprop=actor], a[href*='/buscar/actor/']").remove()
+        }
+        clone.select("br").remove()
+        return clone.text()
+            .replace(Regex("""\s{2,}"""), " ")
+            .trimEnd { it == ',' || it.isWhitespace() }
+            .trim()
+            .takeIf { it.isNotEmpty() }
+    }
+
     fun parseDetail(
         doc: Document,
         url: String,
@@ -655,11 +703,7 @@ internal object HDFullMarkup {
         val backdropUrl = resolveCdnOrSiteUrl(baseUrl, backdropRaw)
             ?: resolveCdnOrSiteUrl(baseUrl, doc.selectFirst(".tv-wrapper img.tv-screen")?.attr("src"))
 
-        val plotEl = doc.selectFirst(".show-overview-text")?.clone()
-        val plot = plotEl?.let { el ->
-            el.select("span, a, br").remove()
-            el.text().replace(Regex("""\s{2,}"""), " ").trim().takeIf { it.isNotEmpty() }
-        }
+        val plot = extractCleanPlot(doc)
 
         val year = doc.selectFirst(".show-details a[href*='/buscar/year/']")?.text()?.trim()?.toIntOrNull()
             ?: YEAR_URL_REGEX.find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
@@ -706,14 +750,24 @@ internal object HDFullMarkup {
             null
         }
 
+        val normalizedShowUrl = url.substringBefore('#').substringBefore('?').trimEnd('/')
         val seasons = if (effectiveKind == HDFullMediaKind.SERIES || effectiveKind == HDFullMediaKind.ANIME) {
             doc.select("#season-list li a[href]").mapNotNull { a ->
                 val href = resolveUrl(baseUrl, a.attr("href")) ?: return@mapNotNull null
+                val cleanHref = href.substringBefore('#').substringBefore('?').trimEnd('/')
+                if (cleanHref.equals(normalizedShowUrl, ignoreCase = true)) return@mapNotNull null
+
                 val lower = href.lowercase(Locale.ROOT)
-                val match = Regex("""/(?:temporada|season)-(\d+)/?$""").find(lower) ?: return@mapNotNull null
-                val seasonNum = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
-                val name = a.text().trim().let { txt ->
-                    if (txt.all { it.isDigit() }) "Temporada $txt" else txt.ifEmpty { "Temporada $seasonNum" }
+                val txt = a.text().trim()
+                val match = SEASON_NUM_URL_REGEX.find(lower)
+                val seasonNum = match?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: txt.toIntOrNull()
+                    ?: if ("especial" in lower || "special" in lower || "especial" in txt.lowercase(Locale.ROOT)) 0 else null
+                    ?: return@mapNotNull null
+                val name = if (txt.all { it.isDigit() } && txt.isNotEmpty()) {
+                    "Temporada $txt"
+                } else {
+                    txt.ifEmpty { "Temporada $seasonNum" }
                 }
                 HDFullSeasonRef(seasonNum, name, href)
             }.distinctBy { it.seasonNumber }.sortedBy { it.seasonNumber }
@@ -737,6 +791,8 @@ internal object HDFullMarkup {
             kind = effectiveKind,
             title = title,
             url = url,
+            showId = extractShowId(html),
+            showPermalink = extractShowPermalink(url),
             posterUrl = posterUrl,
             backdropUrl = backdropUrl,
             plot = plot,
