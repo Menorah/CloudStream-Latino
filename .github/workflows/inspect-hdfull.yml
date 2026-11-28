@@ -15,118 +15,64 @@ jobs:
 
       - name: Probe live HDFull assets, auth endpoints, and routes
         run: |
+          set +e
           mkdir -p /tmp/hdfull_live2
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-          # 1. Fetch CDN assets (providers.js, scripts.js, en.js, es.js, logo-hdfull-180.png, favicon.ico)
-          curl -sSL -A "Mozilla/5.0" "https://hdfullcdn.cc/js/providers.js" -o /tmp/hdfull_live2/providers.js || true
-          curl -sSL -A "Mozilla/5.0" "https://hdfullcdn.cc/js/scripts.js" -o /tmp/hdfull_live2/scripts.js || true
-          curl -sSL -A "Mozilla/5.0" "https://hdfullcdn.cc/js/lang/en.js" -o /tmp/hdfull_live2/en.js || true
-          curl -sSL -A "Mozilla/5.0" "https://hdfullcdn.cc/js/lang/es.js" -o /tmp/hdfull_live2/es.js || true
-          curl -sSL -A "Mozilla/5.0" "https://hdfullcdn.cc/templates/hdfull/images/logo-hdfull-180.png" -o /tmp/hdfull_live2/logo-hdfull-180.png || true
-          curl -sSL -A "Mozilla/5.0" "https://hdfullcdn.cc/templates/hdfull/images/logo.png" -o /tmp/hdfull_live2/logo.png || true
-          curl -sSL -A "Mozilla/5.0" "https://hdfullcdn.cc/favicon.ico" -o /tmp/hdfull_live2/favicon.ico || true
+          # 1. Fetch CDN assets
+          curl -sSL -A "$UA" "https://hdfullcdn.cc/js/providers.js" -o /tmp/hdfull_live2/providers.js
+          curl -sSL -A "$UA" "https://hdfullcdn.cc/js/scripts.js" -o /tmp/hdfull_live2/scripts.js
+          curl -sSL -A "$UA" "https://hdfullcdn.cc/js/lang/en.js" -o /tmp/hdfull_live2/en.js
+          curl -sSL -A "$UA" "https://hdfullcdn.cc/js/lang/es.js" -o /tmp/hdfull_live2/es.js
+          curl -sSL -A "$UA" "https://hdfullcdn.cc/templates/hdfull/images/logo-hdfull-180.png" -o /tmp/hdfull_live2/logo-hdfull-180.png
+          curl -sSL -A "$UA" "https://hdfullcdn.cc/templates/hdfull/images/logo.png" -o /tmp/hdfull_live2/logo.png
+          curl -sSL -A "$UA" "https://hdfullcdn.cc/favicon.ico" -o /tmp/hdfull_live2/favicon.ico
 
-          python3 - <<'PY'
-          import json, re, urllib.request, urllib.parse, http.cookiejar, ssl
-          from pathlib import Path
+          # 2. Fetch /login and extract __csrf_magic + cookies
+          curl -sSL -D /tmp/hdfull_live2/login_hdrs.txt -c /tmp/hdfull_live2/cookies.txt -A "$UA" "https://hdfull.org/login" -o /tmp/hdfull_live2/login.html
+          CSRF=$(python3 -c "import re; h=open('/tmp/hdfull_live2/login.html',errors='replace').read(); m=re.search(r\"name=['\\\"]__csrf_magic['\\\"]\\s+value=['\\\"]([^'\\\"]+)['\\\"]\", h); print(m.group(1) if m else '')")
+          echo "CSRF_LEN=${#CSRF}" > /tmp/hdfull_live2/meta.txt
+          echo "CSRF=$CSRF" >> /tmp/hdfull_live2/meta.txt
+          cat /tmp/hdfull_live2/cookies.txt >> /tmp/hdfull_live2/meta.txt
 
-          out = Path('/tmp/hdfull_live2')
-          ctx = ssl.create_default_context()
-          ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-
-          cj = http.cookiejar.CookieJar()
-          opener = urllib.request.build_opener(
-              urllib.request.HTTPCookieProcessor(cj),
-              urllib.request.HTTPSHandler(context=ctx)
-          )
-          opener.addheaders = [('User-Agent', ua)]
-
-          # GET /login to grab PHPSESSID and __csrf_magic
-          r_login = opener.open('https://hdfull.org/login', timeout=20)
-          login_html = r_login.read().decode('utf-8', 'replace')
-          csrf_m = re.search(r"name=['\"]__csrf_magic['\"]\s+value=['\"]([^'\"]+)['\"]", login_html)
-          csrf = csrf_m.group(1) if csrf_m else ''
-
-          summary = {
-              'login_final_url': r_login.geturl(),
-              'login_status': r_login.status,
-              'csrf_token_found': bool(csrf),
-              'csrf_sample': csrf[:60],
-              'cookies_after_login_get': [{ 'name': c.name, 'value': c.value, 'domain': c.domain } for c in cj],
-              'tests': {}
+          probe() {
+            local name="$1"; shift
+            curl -sS -L -D "/tmp/hdfull_live2/${name}.hdrs" -b /tmp/hdfull_live2/cookies.txt -c /tmp/hdfull_live2/cookies.txt -A "$UA" "$@" -o "/tmp/hdfull_live2/${name}.body" -w "${name}: code=%{http_code} final=%{url_effective} size=%{size_download}\n" >> /tmp/hdfull_live2/probes.txt 2>&1
           }
 
-          def do_req(name, url, data=None, headers=None):
-              try:
-                  hdrs = dict(headers or {})
-                  body = urllib.parse.urlencode(data).encode() if data is not None else None
-                  req = urllib.request.Request(url, data=body, headers=hdrs)
-                  with opener.open(req, timeout=20) as r:
-                      txt = r.read().decode('utf-8', 'replace')
-                      summary['tests'][name] = {
-                          'status': r.status,
-                          'final_url': r.geturl(),
-                          'len': len(txt),
-                          'head': txt[:600],
-                          'cookies': [{ 'name': c.name, 'value': c.value } for c in cj],
-                      }
-              except urllib.error.HTTPError as e:
-                  txt = e.read().decode('utf-8', 'replace')
-                  summary['tests'][name] = {
-                      'status': e.code,
-                      'final_url': e.geturl(),
-                      'len': len(txt),
-                      'head': txt[:600],
-                      'error': str(e),
-                  }
-              except Exception as e:
-                  summary['tests'][name] = {'error': repr(e)}
+          probe "post_a_login_no_csrf" -X POST -H "Referer: https://hdfull.org/login" -H "X-Requested-With: XMLHttpRequest" \
+            --data-urlencode "username=nonexistent_probe_user_999" --data-urlencode "password=wrongpassword999" "https://hdfull.org/a/login"
 
-          # Test /a/login without csrf (as scripts.js does)
-          do_req('post_a_login_no_csrf', 'https://hdfull.org/a/login',
-                 data={'username': 'nonexistent_probe_user_999', 'password': 'wrongpassword999'},
-                 headers={'Referer': 'https://hdfull.org/login', 'X-Requested-With': 'XMLHttpRequest'})
+          probe "post_a_login_with_csrf" -X POST -H "Referer: https://hdfull.org/login" -H "X-Requested-With: XMLHttpRequest" \
+            --data-urlencode "__csrf_magic=$CSRF" --data-urlencode "username=nonexistent_probe_user_999" --data-urlencode "password=wrongpassword999" "https://hdfull.org/a/login"
 
-          # Test /a/login with csrf
-          do_req('post_a_login_with_csrf', 'https://hdfull.org/a/login',
-                 data={'__csrf_magic': csrf, 'username': 'nonexistent_probe_user_999', 'password': 'wrongpassword999'},
-                 headers={'Referer': 'https://hdfull.org/login', 'X-Requested-With': 'XMLHttpRequest'})
+          probe "post_login_form" -X POST -H "Referer: https://hdfull.org/login" \
+            --data-urlencode "__csrf_magic=$CSRF" --data-urlencode "action=login" --data-urlencode "username=nonexistent_probe_user_999" --data-urlencode "password=wrongpassword999" "https://hdfull.org/login"
 
-          # Test /login form post
-          do_req('post_login_form', 'https://hdfull.org/login',
-                 data={'__csrf_magic': csrf, 'action': 'login', 'username': 'nonexistent_probe_user_999', 'password': 'wrongpassword999'},
-                 headers={'Referer': 'https://hdfull.org/login'})
+          probe "get_tags_peliculas_action" "https://hdfull.org/tags-peliculas/action"
+          probe "get_tags_tv_anime" "https://hdfull.org/tags-tv/anime"
+          probe "get_peliculas_estreno" "https://hdfull.org/peliculas-estreno"
+          probe "get_episodios" "https://hdfull.org/episodios"
+          probe "get_pelicula_odyssey" "https://hdfull.org/pelicula/the-odyssey-2026"
 
-          # Test unauthenticated endpoints & language switch
-          do_req('get_tags_peliculas_action', 'https://hdfull.org/tags-peliculas/action')
-          do_req('get_tags_tv_anime', 'https://hdfull.org/tags-tv/anime')
-          do_req('get_peliculas_estreno', 'https://hdfull.org/peliculas-estreno')
-          do_req('get_episodios', 'https://hdfull.org/episodios')
-          do_req('get_pelicula_odyssey', 'https://hdfull.org/pelicula/the-odyssey-2026')
-          do_req('post_a_episodes_premiere', 'https://hdfull.org/a/episodes',
-                 data={'action': 'premiere', 'start': '0', 'limit': '24', 'elang': 'ALL'},
-                 headers={'Referer': 'https://hdfull.org/episodios', 'X-Requested-With': 'XMLHttpRequest'})
-          do_req('post_a_episodes_anime', 'https://hdfull.org/a/episodes',
-                 data={'action': 'animes', 'start': '0', 'limit': '24', 'elang': 'ALL'},
-                 headers={'Referer': 'https://hdfull.org/episodios', 'X-Requested-With': 'XMLHttpRequest'})
-          do_req('post_buscar', 'https://hdfull.org/buscar',
-                 data={'__csrf_magic': csrf, 'menu': 'search', 'query': 'matrix'},
-                 headers={'Referer': 'https://hdfull.org/login'})
-          do_req('post_lang_en', 'https://hdfull.org/login',
-                 data={'__csrf_magic': csrf, 'action': 'change_language', 'lang': 'en'},
-                 headers={'Referer': 'https://hdfull.org/login'})
-          do_req('get_powwideo_embed', 'https://powwideo.org/embed-8cc7p3q6060o-920x560.html',
-                 headers={'Referer': 'https://hdfull.org/'})
+          probe "post_a_episodes_premiere" -X POST -H "Referer: https://hdfull.org/episodios" -H "X-Requested-With: XMLHttpRequest" \
+            --data-urlencode "action=premiere" --data-urlencode "start=0" --data-urlencode "limit=24" --data-urlencode "elang=ALL" "https://hdfull.org/a/episodes"
 
-          (out / 'summary.json').write_text(json.dumps(summary, indent=2, ensure_ascii=False))
-          PY
+          probe "post_a_episodes_animes" -X POST -H "Referer: https://hdfull.org/episodios" -H "X-Requested-With: XMLHttpRequest" \
+            --data-urlencode "action=animes" --data-urlencode "start=0" --data-urlencode "limit=24" --data-urlencode "elang=ALL" "https://hdfull.org/a/episodes"
 
+          probe "post_buscar" -X POST -H "Referer: https://hdfull.org/login" \
+            --data-urlencode "__csrf_magic=$CSRF" --data-urlencode "menu=search" --data-urlencode "query=matrix" "https://hdfull.org/buscar"
+
+          probe "post_lang_en" -X POST -H "Referer: https://hdfull.org/login" \
+            --data-urlencode "__csrf_magic=$CSRF" --data-urlencode "action=change_language" --data-urlencode "lang=en" "https://hdfull.org/login"
+
+          probe "get_powwideo" -H "Referer: https://hdfull.org/" "https://powwideo.org/embed-8cc7p3q6060o-920x560.html"
+
+          set -e
           tar -czf /tmp/hdfull_live2.tar.gz -C /tmp hdfull_live2
-          BLOB_SHA=$(gh api -X POST "repos/${{ github.repository }}/git/blobs" \
-            -F "content=$(base64 -w0 /tmp/hdfull_live2.tar.gz)" \
-            -F "encoding=base64" \
-            --jq '.sha')
+          base64 -w0 /tmp/hdfull_live2.tar.gz > /tmp/hdfull_live2.b64
+          BLOB_SHA=$(python3 -c "import json, urllib.request, os; data=json.dumps({'content': open('/tmp/hdfull_live2.b64').read(), 'encoding': 'base64'}).encode(); req=urllib.request.Request('https://api.github.com/repos/${{ github.repository }}/git/blobs', data=data, headers={'Authorization': 'Bearer '+os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'}); print(json.loads(urllib.request.urlopen(req).read())['sha'])")
           echo "::notice title=HDFULL_LIVE2_BLOB_SHA::$BLOB_SHA"
-          ls -lh /tmp/hdfull_live2
         env:
           GH_TOKEN: ${{ github.token }}
