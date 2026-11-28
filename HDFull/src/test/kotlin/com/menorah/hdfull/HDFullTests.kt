@@ -40,13 +40,13 @@ class HDFullTests {
         assertEquals("https://mixdrop.bz/e/mix9988", mirrors[1].embedUrl)
 
         assertEquals("ESP", mirrors[2].langCode)
-        assertEquals("https://powwideo.org/embed-5714q9t44w77-920x560.html", mirrors[2].embedUrl)
+        assertEquals("https://powwideo.org/embed-8cc7p3q6060o-920x560.html", mirrors[2].embedUrl)
 
         // With hayFutbol = 0, PowVideo falls back to powvideo.org
         val noFutbolHtml = html.replace("var hayFutbol = 1;", "var hayFutbol = 0;")
         val noFutbolMirrors = HDFullMarkup.parsePlayableMirrors(noFutbolHtml, doc, preferredAudio = "ALL")
         val pow = noFutbolMirrors.first { it.providerId == "1" }
-        assertEquals("https://powvideo.org/embed-5714q9t44w77-920x560.html", pow.embedUrl)
+        assertEquals("https://powvideo.org/embed-8cc7p3q6060o-920x560.html", pow.embedUrl)
     }
 
     @Test
