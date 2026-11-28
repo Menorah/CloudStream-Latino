@@ -1,0 +1,284 @@
+package com.menorah.hdfull
+
+import org.jsoup.Jsoup
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HDFullTests {
+    @Test
+    fun `decrypts var ad payload using exact substrings 14 cipher`() {
+        val sampleAd =
+            "aQswd3IwSDBBQkFERz8/MDowAAJ9BndycwIwSDA/MDowcX1yczBIMEZxcUUAQQFEPkQ+fTA6MHpvfHUw" +
+                "SDBTYV4wOjABBW96dwQJMEgwdnI/PkY+MA06CzB3cjBIMENCQD9EPj4wOjAAAn0Gd3JzAjBIMEI+MDow" +
+                "cX1yczBIMG9wcT9AQQZ3cjA6MHpvfHUwSDBaT2IwOjABBW96dwQJMEgwdnJFQD4wDToLMHdyMEgwQ0JA" +
+                "P0Q+PzA6MAACfQZ3cnMCMEgwP0MwOjBxfXJzMEgwe3cIR0dGRjA6MHpvfHUwSDBTYV5hY1AwOjABBW96" +
+                "dwQJMEgwdnIEBjANOgswd3IwSDBDQkA/RD5AMDowAAJ9BndycwIwSDBAQTA6MHF9cnMwSDB0d3F2R0dH" +
+                "MDowem98dTBIMFpPYjA6MAEFb3p3BAkwSDB2cj8+Rj4wDWs="
+        val html = """
+            <script>
+                var hayFutbol = 1;
+                var ad = '$sampleAd';
+            </script>
+        """.trimIndent()
+
+        val doc = Jsoup.parse(html, "https://hdfull.org/pelicula/test")
+        val mirrors = HDFullMarkup.parsePlayableMirrors(html, doc, preferredAudio = "LAT")
+
+        // 3 streaming links (PowVideo, Vidmoly, MixDrop); 1Fichier download link filtered out
+        assertEquals(3, mirrors.size)
+        // LAT prioritized first, then ESPSUB, then ESP
+        assertEquals("LAT", mirrors[0].langCode)
+        assertEquals("Vidmoly", mirrors[0].serverName)
+        assertEquals("https://vidmoly.biz/embed-abc123vid-920x560.html", mirrors[0].embedUrl)
+        assertEquals("HD720", mirrors[0].quality)
+
+        assertEquals("ESPSUB", mirrors[1].langCode)
+        assertEquals("https://mixdrop.bz/e/mix9988", mirrors[1].embedUrl)
+
+        assertEquals("ESP", mirrors[2].langCode)
+        assertEquals("https://powwideo.org/embed-8cc7p3q6060o-920x560.html", mirrors[2].embedUrl)
+
+        // With hayFutbol = 0, PowVideo falls back to powvideo.org
+        val noFutbolHtml = html.replace("var hayFutbol = 1;", "var hayFutbol = 0;")
+        val noFutbolMirrors = HDFullMarkup.parsePlayableMirrors(noFutbolHtml, doc, preferredAudio = "ALL")
+        val pow = noFutbolMirrors.first { it.providerId == "1" }
+        assertEquals("https://powvideo.org/embed-8cc7p3q6060o-920x560.html", pow.embedUrl)
+    }
+
+    @Test
+    fun `parses home sections filtering ggpick sponsor ads`() {
+        val html = """
+            <html><body>
+            <div class="breakaway-wrapper">
+              <div class="container"><div class="span-24">
+                <h3 class="section-title">Recomendadas HDFull</h3>
+                <div class="home-thumb-item">
+                  <a href="https://ggpick.com/redirect?offer=123" target="_blank">
+                    <img src="https://hdfullcdn.cc/ads/promo.jpg" alt="Sponsor">
+                  </a>
+                </div>
+                <div class="home-thumb-item">
+                  <meta itemprop="name" content="La odisea">
+                  <a href="https://hdfull.org/pelicula/the-odyssey-2026" data-langs="ESP LAT">
+                    <img src="https://hdfullcdn.cc/tthumb/130x190/movie_202dc309.jpg" original-title="La odisea">
+                  </a>
+                </div>
+                <div class="home-thumb-item">
+                  <meta itemprop="name" content="Tierra de mafiosos">
+                  <a href="https://hdfull.org/serie/mobland" data-langs="LAT ESPSUB">
+                    <img src="https://hdfullcdn.cc/tthumb/130x190/show_2e59629d.jpg" alt="Tierra de mafiosos">
+                  </a>
+                </div>
+              </div></div>
+            </div>
+            </body></html>
+        """.trimIndent()
+
+        val doc = Jsoup.parse(html, "https://hdfull.org/")
+        val items = HDFullMarkup.parseHomeSection(doc, "home:recommended", "https://hdfull.org")
+        assertEquals(2, items.size)
+        assertEquals("La odisea", items[0].title)
+        assertEquals(HDFullMediaKind.MOVIE, items[0].kind)
+        assertEquals("https://hdfullcdn.cc/tthumb/130x190/movie_202dc309.jpg", items[0].posterUrl)
+        assertEquals("Tierra de mafiosos", items[1].title)
+        assertEquals(HDFullMediaKind.SERIES, items[1].kind)
+        assertEquals(listOf("LAT", "ESPSUB"), items[1].languages)
+    }
+
+    @Test
+    fun `parses catalog cards, ratings, and next page link`() {
+        val html = """
+            <html><body>
+            <div class="span-6 inner-6 tt view">
+              <div class="item">
+                <a class="spec-border-ie" href="https://hdfull.org/pelicula/dune-part-two">
+                  <img class="img-preview" src="https://hdfullcdn.cc/tthumb/130x190/movie_dune2.jpg" alt="Dune: Parte Dos">
+                </a>
+              </div>
+              <div class="rating-pod">
+                <div class="left">
+                  <div class="item-flag item-flag-lat"></div>
+                  <div class="item-flag item-flag-sub"></div>
+                </div>
+                <div class="right"><div class="rating">4<b class="dec">7</b></div></div>
+              </div>
+              <h5><a class="link" href="https://hdfull.org/pelicula/dune-part-two" title="Dune: Parte Dos">Dune: Parte Dos</a></h5>
+            </div>
+            <div id="row-pages-wrapper">
+              <ul class="pagination">
+                <li class="active"><a href="https://hdfull.org/peliculas/date/1">1</a></li>
+                <li><a href="https://hdfull.org/peliculas/date/2">2</a></li>
+                <li><a href="https://hdfull.org/peliculas/date/2">»</a></li>
+              </ul>
+            </div>
+            </body></html>
+        """.trimIndent()
+
+        val parsed = HDFullMarkup.parseCatalogPage(Jsoup.parse(html, "https://hdfull.org/peliculas/date/1"), "https://hdfull.org", 1)
+        assertEquals(1, parsed.items.size)
+        assertEquals("Dune: Parte Dos", parsed.items[0].title)
+        assertEquals(9.4, parsed.items[0].rating10 ?: 0.0, 0.01)
+        assertEquals(listOf("LAT", "ESPSUB"), parsed.items[0].languages)
+        assertTrue(parsed.hasNext)
+        assertEquals("https://hdfull.org/peliculas/date/2", parsed.nextPageUrl)
+    }
+
+    @Test
+    fun `parses ajax a episodes json in both spanish and english`() {
+        val json = """
+            [
+              {
+                "id": "590112",
+                "season": "2",
+                "episode": "1",
+                "permalink": "mobland",
+                "thumbnail": "ethumb_tt31510819_2_1.jpg",
+                "languages": ["LAT", "ESP", "ESPSUB", "ENG"],
+                "title": {"es": "Ajuste de cuentas", "en": "Reckoning"},
+                "show": {
+                  "id": "9981",
+                  "permalink": "mobland",
+                  "title": {"es": "Tierra de mafiosos", "en": "MobLand"},
+                  "thumbnail": "show_2e59629d12760f796cacb7511d8c5fb1.jpg"
+                }
+              }
+            ]
+        """.trimIndent()
+
+        val esList = HDFullMarkup.parseEpisodesJson(json, "https://hdfull.org", "es")
+        assertEquals(1, esList.size)
+        assertEquals("Tierra de mafiosos", esList[0].showTitle)
+        assertEquals("Ajuste de cuentas", esList[0].episodeTitle)
+        assertEquals("https://hdfull.org/serie/mobland/temporada-2/episodio-1", esList[0].episodeUrl)
+        assertEquals("https://hdfullcdn.cc/tthumb/220x124/ethumb_tt31510819_2_1.jpg", esList[0].thumbUrl)
+        assertEquals(listOf("LAT", "ESP", "ESPSUB", "ENG"), esList[0].languages)
+
+        val enList = HDFullMarkup.parseEpisodesJson(json, "https://hdfull.sbs", "en")
+        assertEquals("MobLand", enList[0].showTitle)
+        assertEquals("Reckoning", enList[0].episodeTitle)
+        assertEquals("https://hdfull.sbs/show/mobland/season-2/episode-1", enList[0].episodeUrl)
+    }
+
+    @Test
+    fun `parses movie, series, and episode details accurately`() {
+        val movieHtml = """
+            <html><body>
+            <div id="summary-fanart-wrapper" style="background-image:url('https://hdfullcdn.cc/fanart/odyssey.jpg')">
+              <div class="summary-overlay-wrapper" itemscope itemtype="http://schema.org/Movie">
+                <div id="summary-title" itemprop="name">La odisea</div>
+                <div class="show-details">
+                  <p><span>Año: </span><a href="https://hdfull.org/buscar/year/2026">2026</a></p>
+                  <p><a href="https://www.imdb.com/title/tt33764258">8.8</a><meta itemprop="ratingValue" content="8.8"></p>
+                  <p><a href="https://hdfull.org/tags-peliculas/action" itemprop="genre">Acción</a></p>
+                  <p><a href="https://hdfull.org/buscar/director/Christopher%20Nolan" itemprop="director"><span itemprop="name">Christopher Nolan</span></a></p>
+                </div>
+                <div class="show-poster"><img class="video-page-thumbnail" src="https://hdfullcdn.cc/tthumb/130x190/movie_odyssey.jpg"></div>
+                <div class="show-overview-text" itemprop="description">
+                  Odiseo emprende un largo viaje de regreso a Ítaca.<br>
+                  <span>Elenco:</span>
+                  <a href="https://hdfull.org/buscar/actor/Matt%20Damon" itemprop="actor"><span itemprop="name">Matt Damon</span></a>
+                </div>
+              </div>
+            </div>
+            </body></html>
+        """.trimIndent()
+        val movie = HDFullMarkup.parseDetail(Jsoup.parse(movieHtml, "https://hdfull.org/pelicula/the-odyssey-2026"), "https://hdfull.org/pelicula/the-odyssey-2026")
+        assertEquals(HDFullMediaKind.MOVIE, movie.kind)
+        assertEquals("La odisea", movie.title)
+        assertEquals(2026, movie.year)
+        assertEquals(8.8, movie.rating10 ?: 0.0, 0.01)
+        assertEquals("Odiseo emprende un largo viaje de regreso a Ítaca.", movie.plot)
+        assertEquals(listOf("Matt Damon"), movie.actors)
+        assertEquals("Christopher Nolan", movie.director)
+        assertEquals("https://www.imdb.com/title/tt33764258", movie.imdbUrl)
+
+        val seriesHtml = """
+            <html><body>
+            <div class="summary-overlay-wrapper" itemscope itemtype="http://schema.org/TVSeries">
+              <div id="summary-title" itemprop="name">Tierra de mafiosos</div>
+              <div class="show-details">
+                <p><span>Estado: </span><a>Emitiendo actualmente</a></p>
+                <p><span>Año: </span><a href="https://hdfull.org/buscar/year/2025">2025</a></p>
+              </div>
+            </div>
+            <ul id="season-list">
+              <li><a href="https://hdfull.org/serie/mobland">Todas</a></li>
+              <li><a href="https://hdfull.org/serie/mobland/temporada-1">1</a></li>
+              <li><a href="https://hdfull.org/serie/mobland/temporada-2">2</a></li>
+            </ul>
+            </body></html>
+        """.trimIndent()
+        val series = HDFullMarkup.parseDetail(Jsoup.parse(seriesHtml, "https://hdfull.org/serie/mobland"), "https://hdfull.org/serie/mobland")
+        assertEquals(HDFullMediaKind.SERIES, series.kind)
+        assertEquals(true, series.isOngoing)
+        assertEquals(2, series.seasons.size)
+        assertEquals(1, series.seasons[0].seasonNumber)
+        assertEquals("https://hdfull.org/serie/mobland/temporada-2", series.seasons[1].url)
+
+        val epDetail = HDFullMarkup.parseDetail(
+            Jsoup.parse("<html><body><div class='summary-overlay-wrapper' itemtype='http://schema.org/TVEpisode'></div></body></html>", "https://hdfull.org/serie/mobland/temporada-2/episodio-1"),
+            "https://hdfull.org/serie/mobland/temporada-2/episodio-1",
+        )
+        assertEquals(HDFullMediaKind.EPISODE, epDetail.kind)
+        assertEquals("https://hdfull.org/serie/mobland", epDetail.parentSeriesUrl)
+    }
+
+    @Test
+    fun `extracts season context, unpacker, and host streams`() {
+        val seasonHtml = "<script>var sid = '44123'; var ssid = '8812';</script>"
+        val ctx = HDFullMarkup.parseSeasonContext(seasonHtml)
+        assertNotNull(ctx)
+        assertEquals("44123" to "8812", ctx)
+
+        val packed = "eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('0.1=\"//2.3/4/5/6.7\";',8,8,'MDCore|wurl|mxdrop|bz|v|xyz99|video|mp4'.split('|'),0,{}))"
+        val unpacked = HDFullJsUnpacker.unpackAll(packed)
+        assertTrue(unpacked.contains("//mxdrop.bz/v/xyz99/video.mp4"))
+        assertEquals("https://mxdrop.bz/v/xyz99/video.mp4", HDFullHostParsers.extractMixDropStream(packed))
+
+        val powHtml = """
+            <script>
+            grecaptcha.render(gcon, {sitekey: '6LfsXx4TAAAAAG7fRIpL2LpS_NLxj1HBlotEDhT7', callback: fn});
+            </script>
+        """.trimIndent()
+        assertEquals("6LfsXx4TAAAAAG7fRIpL2LpS_NLxj1HBlotEDhT7", HDFullHostParsers.extractRecaptchaSiteKey(powHtml))
+        assertEquals(
+            "https://powwideo.org/video-5714q9t44w77-920x560.html",
+            HDFullHostParsers.resolvePowVideoPostUrl("https://powwideo.org/embed-5714q9t44w77-920x560.html"),
+        )
+    }
+
+    @Test
+    fun `handles auth detection, csrf parsing, and session store`() {
+        val store = InMemoryHDFullSessionStore()
+        val data = HDFullSessionData(
+            cookieHeader = "PHPSESSID=abc123; remember=tok",
+            username = "testuser",
+            password = "secret",
+            uiLanguage = "en",
+            baseUrl = "hdfull.sbs/",
+        )
+        store.save(data)
+        val saved = store.read()
+        assertTrue(saved.hasPhpSession())
+        assertTrue(saved.hasCredentials())
+        assertEquals("https://hdfull.sbs", saved.normalizedBaseUrl())
+
+        val cookieHeader = HDFullAuthHelper.buildEffectiveCookieHeader(saved)
+        assertTrue(cookieHeader.contains("PHPSESSID=abc123"))
+        assertTrue(cookieHeader.contains("language=en"))
+
+        assertTrue(HDFullAuthHelper.looksLikeLoginPage(302, "https://hdfull.org/login", ""))
+        assertTrue(HDFullAuthHelper.looksLikeLoginPage(200, "https://hdfull.org/", "<form id=\"popup_login_form\"></form>"))
+        assertFalse(HDFullAuthHelper.looksLikeLoginPage(200, "https://hdfull.org/", "<script>var uid = '9812';</script><form id=\"popup_login_form\"></form>"))
+        assertNull(HDFullAuthHelper.extractLoggedUid("<script>var uid = '0';</script>"))
+        assertEquals("9812", HDFullAuthHelper.extractLoggedUid("<script>var uid = '9812';</script>"))
+
+        val csrfHtml = "<input type='hidden' name='__csrf_magic' value='sid:deadbeef,12345' />"
+        assertEquals("sid:deadbeef,12345", HDFullAuthHelper.extractCsrfToken(csrfHtml))
+        assertEquals("Contraseña incorrecta.", HDFullAuthHelper.translateLoginError("invalid_credentials"))
+    }
+}
