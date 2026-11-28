@@ -138,21 +138,20 @@ class PeliCineHDWebViewTest {
         val browser = BrowserSiteTransport(
             context = context,
             userAgent = SiteClient.cleanBrowserUserAgent(WebSettings.getDefaultUserAgent(context)),
-            testResponse = { request ->
-                val path = request.url.path ?: "/"
-                val counter = hits[path] ?: AtomicInteger(0).also { hits.putIfAbsent(path, it) }
-                (hits[path] ?: counter).incrementAndGet()
-                when (path) {
-                    "/movies/" -> fake(200, "text/html", """<html><head><title>Movies</title></head><body><main><ul class="post-lst"><li><article class="post movies"><h2 class="entry-title">Película Inicial</h2><a href="/movies/inicial/" class="lnk-blk"></a></article></li></ul></main></body></html>""")
-                    "/series/" -> fake(200, "text/html", """<main><ul class="post-lst"><li><article class="post series"><h2 class="entry-title">Serie Paralela</h2><a href="/series/serie-paralela/" class="lnk-blk"></a></article></li></ul></main>""")
-                    "/category/accion/" -> fake(200, "text/html", """<main><ul class="post-lst"><li><article class="post movies"><h2 class="entry-title">Acción</h2><a href="/movies/accion/" class="lnk-blk"></a></article></li></ul></main>""")
-                    "/category/drama/" -> fake(200, "text/html", """<main><ul class="post-lst"><li><article class="post movies"><h2 class="entry-title">Drama</h2><a href="/movies/drama/" class="lnk-blk"></a></article></li></ul></main>""")
-                    "/wp-admin/admin-ajax.php" -> fake(200, "text/html", """<li><article class="post dfx fcl episodes"><span class="num-epi">2x1</span><h2 class="entry-title">Episodio Rápido</h2><a href="/episode/serie-2x1/" class="lnk-blk"></a></article></li>""")
-                    else -> null
-                }
-            },
             reuseResident = true,
-        )
+        ) { request ->
+            val path = request.url.path ?: "/"
+            val counter = hits[path] ?: AtomicInteger(0).also { hits.putIfAbsent(path, it) }
+            (hits[path] ?: counter).incrementAndGet()
+            when (path) {
+                "/movies/" -> fake(200, "text/html", """<html><head><title>Movies</title></head><body><main><ul class="post-lst"><li><article class="post movies"><h2 class="entry-title">Película Inicial</h2><a href="/movies/inicial/" class="lnk-blk"></a></article></li></ul></main></body></html>""")
+                "/series/" -> fake(200, "text/html", """<main><ul class="post-lst"><li><article class="post series"><h2 class="entry-title">Serie Paralela</h2><a href="/series/serie-paralela/" class="lnk-blk"></a></article></li></ul></main>""")
+                "/category/accion/" -> fake(200, "text/html", """<main><ul class="post-lst"><li><article class="post movies"><h2 class="entry-title">Acción</h2><a href="/movies/accion/" class="lnk-blk"></a></article></li></ul></main>""")
+                "/category/drama/" -> fake(200, "text/html", """<main><ul class="post-lst"><li><article class="post movies"><h2 class="entry-title">Drama</h2><a href="/movies/drama/" class="lnk-blk"></a></article></li></ul></main>""")
+                "/wp-admin/admin-ajax.php" -> fake(200, "text/html", """<li><article class="post dfx fcl episodes"><span class="num-epi">2x1</span><h2 class="entry-title">Episodio Rápido</h2><a href="/episode/serie-2x1/" class="lnk-blk"></a></article></li>""")
+                else -> null
+            }
+        }
         try {
             val initial = browser.get("$root/movies/", emptyMap())
             assertEquals(200, initial.code)

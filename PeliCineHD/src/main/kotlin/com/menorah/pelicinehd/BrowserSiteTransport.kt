@@ -45,9 +45,10 @@ import kotlin.coroutines.resumeWithException
 internal class BrowserSiteTransport(
     private val context: Context,
     private val userAgent: String? = null,
+    reuseResident: Boolean? = null,
     private val testResponse: ((WebResourceRequest) -> WebResourceResponse?)? = null,
-    private val reuseResident: Boolean = (testResponse == null),
 ) : SiteTransport {
+    private val reuseResident: Boolean = reuseResident ?: (testResponse == null)
     private val navigationSlots = Semaphore(3)
     private val residentMutex = Mutex()
     private val residentFetchSlots = Semaphore(8)
