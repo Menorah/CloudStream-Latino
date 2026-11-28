@@ -85,10 +85,9 @@ def main():
     except Exception as e:
         emit("POP-E", {"error": str(e)[:150]})
 
-    # access recheck for the three blocked sites
+    # access recheck for blocked site
     checks = []
     for name, url in [
-        ("sololatino", "https://sololatino.net/"),
         ("pelisjuanita", "https://pelisjuanita.com/movies/"),
     ]:
         try:
