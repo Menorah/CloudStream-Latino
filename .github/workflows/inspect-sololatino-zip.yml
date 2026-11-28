@@ -1,4 +1,4 @@
-name: Repro SoloLatino Android 13 Full
+name: Repro SoloLatino Deep Net & WebView Check
 on:
   push:
     branches:
@@ -34,7 +34,9 @@ jobs:
           import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
+          import android.os.SystemClock
           import android.util.Log
+          import android.view.MotionEvent
           import android.view.ViewGroup
           import android.webkit.CookieManager
           import android.webkit.WebResourceRequest
@@ -42,18 +44,19 @@ jobs:
           import android.webkit.WebView
           import android.webkit.WebViewClient
           import android.widget.FrameLayout
-          import com.lagradost.cloudstream3.MainPageRequest
+          import com.lagradost.cloudstream3.app
           import kotlinx.coroutines.*
+          import okhttp3.OkHttpClient
+          import okhttp3.Request
           import java.lang.ref.WeakReference
-          import java.util.Collections
 
           object ReproProbe {
               @Volatile
               private var activityRef: WeakReference<Activity>? = null
 
               fun start(context: Context) {
-                  val app = context.applicationContext as? Application
-                  app?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                  val appCtx = context.applicationContext as? Application
+                  appCtx?.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
                       override fun onActivityCreated(a: Activity, b: Bundle?) { activityRef = WeakReference(a) }
                       override fun onActivityStarted(a: Activity) { activityRef = WeakReference(a) }
                       override fun onActivityResumed(a: Activity) { activityRef = WeakReference(a) }
@@ -67,70 +70,62 @@ jobs:
                       Log.e("SLReproFatal", "UNCAUGHT thread=${t.name}: ${e.javaClass.name}: ${e.message}", e)
                       prev?.uncaughtException(t, e)
                   }
-                  Log.i("SLRepro", "START sdk=${android.os.Build.VERSION.SDK_INT} wvPkg=${runCatching { WebView.getCurrentWebViewPackage()?.let { "${it.packageName}:${it.versionName}" } }.getOrNull()}")
                   CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                      delay(3500)
+                      delay(3000)
                       val p = SoloLatinoProvider(context)
-                      Log.i("SLRepro", "UA=${p.client.currentUserAgent()}")
+                      val sysUa = p.client.currentUserAgent()
+                      val caAct = runCatching {
+                          val cls = Class.forName("com.lagradost.cloudstream3.CommonActivity")
+                          val inst = cls.getField("INSTANCE").get(null)
+                          cls.getMethod("getActivity").invoke(inst) as? Activity
+                      }.getOrNull()
+                      val act = caAct ?: activityRef?.get()
+                      Log.i("SLRepro", "START sdk=${android.os.Build.VERSION.SDK_INT} act=${act?.javaClass?.name} wv=${runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()}")
 
-                      // 1. Test current v4 getMainPage (4 parallel)
-                      val cats = p.mainPage.take(4)
-                      val mainRes = coroutineScope {
-                          cats.map { mp ->
-                              async {
-                                  val t0 = System.currentTimeMillis()
-                                  val r = runCatching { p.getMainPage(1, MainPageRequest(mp.name, mp.data, mp.horizontalImages)) }
-                                  Log.i("SLRepro", "MAIN cat=${mp.name} ms=${System.currentTimeMillis()-t0} ok=${r.isSuccess} size=${r.getOrNull()?.items?.sumOf { it.list.size }} err=${r.exceptionOrNull()?.javaClass?.simpleName}:${r.exceptionOrNull()?.message}")
-                                  r.getOrNull()
-                              }
-                          }.awaitAll()
-                      }
-                      val firstItem = mainRes.filterNotNull().flatMap { it.items }.flatMap { it.list }.firstOrNull()
-                      Log.i("SLRepro", "MAIN_FIRST=${firstItem?.name} url=${firstItem?.url}")
-
-                      // 2. Test current v4 search
-                      val sr = runCatching { p.search("The Boys") }
-                      Log.i("SLRepro", "SEARCH ok=${sr.isSuccess} size=${sr.getOrNull()?.size} err=${sr.exceptionOrNull()?.message}")
-
-                      // 3. Test current v4 loadLinks directly
-                      for (d in listOf(
-                          "https://sololatino.net/pelicula/puedes-verlo-todo",
-                          "https://sololatino.net/serie/the-boys-2019/temporada-5/episodio-8"
+                      // 1. Diagnose embed69.org/f/tt45368240 in Android OkHttp & bare OkHttp
+                      for ((label, headers) in listOf(
+                          "APP_GET_SYS_UA" to mapOf("user-agent" to sysUa, "Referer" to "https://sololatino.net/"),
+                          "APP_GET_MIN" to mapOf("user-agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Referer" to "https://sololatino.net/"),
+                          "APP_GET_DEFAULT" to mapOf("Referer" to "https://sololatino.net/"),
                       )) {
-                          val links = Collections.synchronizedList(mutableListOf<String>())
-                          val subs = Collections.synchronizedList(mutableListOf<String>())
-                          val t0 = System.currentTimeMillis()
-                          val ll = runCatching {
-                              withTimeout(95_000L) {
-                                  p.loadLinks(d, false, { subs.add(it.url) }) { links.add("${it.name}|${it.url.take(60)}") }
-                              }
-                          }
-                          Log.i("SLRepro", "LOADLINKS data=$d ms=${System.currentTimeMillis()-t0} ok=${ll.isSuccess} ret=${ll.getOrNull()} links=${links.size} subs=${subs.size} err=${ll.exceptionOrNull()?.javaClass?.simpleName}:${ll.exceptionOrNull()?.message}")
+                          val r = runCatching { app.get("https://embed69.org/f/tt45368240", headers = headers, timeout = 15L) }
+                          val resp = r.getOrNull()
+                          Log.i("SLRepro", "E69_$label ok=${r.isSuccess} code=${resp?.code} len=${resp?.text?.length} dataLink=${resp?.text?.contains("dataLink")} err=${r.exceptionOrNull()?.javaClass?.simpleName}:${r.exceptionOrNull()?.message}")
                       }
-
-                      // 4. Direct HTTP & WebView checks on embed69, voe, caseyseemavoid, morencius, callistanise
-                      val e69Http = runCatching {
-                          p.client.fetchExternalHtml("https://embed69.org/f/tt45368240", "https://sololatino.net/") {
-                              it.contains("embed69")
-                          }
+                      val bare = runCatching {
+                          OkHttpClient().newCall(
+                              Request.Builder()
+                                  .url("https://embed69.org/f/tt45368240")
+                                  .header("User-Agent", "Mozilla/5.0")
+                                  .header("Referer", "https://sololatino.net/")
+                                  .build()
+                          ).execute().use { it.code to (it.body?.string()?.length ?: 0) }
                       }
-                      Log.i("SLRepro", "DIRECT_E69 ok=${e69Http.isSuccess} code=${e69Http.getOrNull()?.code} len=${e69Http.getOrNull()?.text?.length} hasDataLink=${e69Http.getOrNull()?.text?.contains("dataLink")} err=${e69Http.exceptionOrNull()?.message}")
+                      Log.i("SLRepro", "E69_BARE ok=${bare.isSuccess} res=${bare.getOrNull()} err=${bare.exceptionOrNull()?.javaClass?.simpleName}:${bare.exceptionOrNull()?.message}")
 
-                      // 5. Test ATTACHED Activity WebView WITHOUT blockNetworkImage / DOM outerHTML polling on sololatino.net!
-                      val act = activityRef?.get()
-                      Log.i("SLRepro", "ACTIVITY_REF=${act?.javaClass?.name}")
+                      // 2. Diagnose player.pelisserieshoy.com/f/tt45368240
+                      val pshHttp = runCatching { app.get("https://player.pelisserieshoy.com/f/tt45368240", referer = "https://sololatino.net/", timeout = 15L) }
+                      Log.i("SLRepro", "PSH_HTTP ok=${pshHttp.isSuccess} code=${pshHttp.getOrNull()?.code} len=${pshHttp.getOrNull()?.text?.length} cf=${pshHttp.getOrNull()?.headers?.get("cf-mitigated")} err=${pshHttp.exceptionOrNull()?.javaClass?.simpleName}:${pshHttp.exceptionOrNull()?.message}")
+
+                      // 3. Test attached Activity WebView on sololatino.net, embed69.org, player.pelisserieshoy.com
                       if (act != null) {
-                          val attachedRes = testAttachedWebView(act, "https://sololatino.net/")
-                          Log.i("SLRepro", "ATTACHED_SL $attachedRes")
+                          Log.i("SLRepro", "WV_ATTACHED_E69 -> " + testAttached(act, "https://embed69.org/f/tt45368240", "https://sololatino.net/", allowHosts = listOf("embed69.org"), checkExpr = "document.documentElement.innerHTML.indexOf('dataLink')!==-1", tryTap = false))
+                          Log.i("SLRepro", "WV_ATTACHED_SL -> " + testAttached(act, "https://sololatino.net/", "https://sololatino.net/", allowHosts = listOf("sololatino.net", "sololatino.co"), checkExpr = "document.querySelectorAll('.card,.ep-card').length>0", tryTap = true))
+                          Log.i("SLRepro", "WV_ATTACHED_PSH -> " + testAttached(act, "https://player.pelisserieshoy.com/f/tt45368240", "https://sololatino.net/", allowHosts = listOf("pelisserieshoy.com"), checkExpr = "typeof _t!=='undefined'||document.documentElement.innerHTML.indexOf('_t')!==-1", tryTap = true))
                       }
 
-                      Log.i("SLRepro", "WAIT_15S_FOR_CRASH_CHECK")
-                      delay(15_000)
                       Log.i("SLRepro", "DONE_STILL_ALIVE")
                   }
               }
 
-              private suspend fun testAttachedWebView(activity: Activity, url: String): String = withTimeoutOrNull(28_000L) {
+              private suspend fun testAttached(
+                  activity: Activity,
+                  url: String,
+                  referer: String,
+                  allowHosts: List<String>,
+                  checkExpr: String,
+                  tryTap: Boolean,
+              ): String = withTimeoutOrNull(26_000L) {
                   suspendCancellableCoroutine { cont ->
                       val h = Handler(Looper.getMainLooper())
                       var host: FrameLayout? = null
@@ -157,7 +152,9 @@ jobs:
                                   importantForAccessibility = ViewGroup.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                               }
                               val root = activity.findViewById<ViewGroup>(android.R.id.content)
-                              root.addView(frame, 0, FrameLayout.LayoutParams((1024 * density).toInt(), (768 * density).toInt()))
+                              val wPx = (1024 * density).toInt()
+                              val hPx = (768 * density).toInt()
+                              root.addView(frame, 0, FrameLayout.LayoutParams(wPx, hPx))
                               host = frame
                               val view = WebView(activity)
                               wv = view
@@ -168,37 +165,63 @@ jobs:
                               view.settings.textZoom = 100
                               frame.addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                               var lastGlance = ""
+                              var httpCode = 200
                               view.webViewClient = object : WebViewClient() {
+                                  override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
+                                      val hst = req.url.host?.lowercase().orEmpty()
+                                      val keep = allowHosts.any { hst == it || hst.endsWith(".$it") } || hst.contains("cloudflare")
+                                      if (!keep) Log.i("SLReproWV2", "BLOCK_NAV ${req.url}")
+                                      return !keep
+                                  }
                                   override fun onReceivedHttpError(v: WebView, req: WebResourceRequest, resp: WebResourceResponse) {
-                                      if (req.isForMainFrame) Log.i("SLReproWV2", "HTTP ${resp.statusCode} ${req.url}")
+                                      if (req.isForMainFrame) {
+                                          httpCode = resp.statusCode
+                                          Log.i("SLReproWV2", "HTTP ${resp.statusCode} ${req.url}")
+                                      }
+                                  }
+                                  override fun onReceivedError(v: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
+                                      if (req.isForMainFrame) Log.i("SLReproWV2", "NETERR ${err.errorCode} ${err.description} ${req.url}")
                                   }
                                   override fun onPageFinished(v: WebView, u: String) {
-                                      Log.i("SLReproWV2", "FINISHED $u title=${v.title}")
+                                      Log.i("SLReproWV2", "FINISHED $u title=${v.title} code=$httpCode")
                                   }
                               }
+                              var tapped = 0
                               val glanceTask = object : Runnable {
                                   var ticks = 0
                                   override fun run() {
                                       if (done) return
                                       ticks++
-                                      view.evaluateJavascript("[document.title||'',location.href,document.readyState,typeof window._cf_chl_opt!=='undefined',document.querySelectorAll('.card,.ep-card').length]") { raw ->
+                                      view.evaluateJavascript("JSON.stringify({t:document.title||'',u:location.href,r:document.readyState,cf:typeof window._cf_chl_opt!=='undefined',ok:Boolean($checkExpr),b:(document.body?document.body.innerText:'').replace(/\\s+/g,' ').slice(0,120)})") { raw ->
                                           val c = runCatching { CookieManager.getInstance().getCookie(url).orEmpty() }.getOrDefault("")
-                                          val hasCf = c.contains("cf_clearance")
-                                          val cardsCount = raw?.trim()?.removeSuffix("]")?.substringAfterLast(',')?.toIntOrNull() ?: 0
-                                          if (raw != lastGlance || hasCf || cardsCount > 0) {
+                                          if (raw != lastGlance) {
                                               lastGlance = raw ?: "null"
-                                              Log.i("SLReproWV2", "TICK#$ticks glance=$lastGlance cf_cookie=$hasCf cards=$cardsCount")
+                                              Log.i("SLReproWV2", "TICK#$ticks [${url.take(35)}] $lastGlance")
                                           }
-                                          if ((hasCf && cardsCount > 0) || (cardsCount > 0 && !raw.orEmpty().contains("moment", ignoreCase = true))) {
-                                              finish("CLEARED ticks=$ticks glance=$lastGlance cookie=${c.take(120)}")
-                                          } else {
-                                              h.postDelayed(this, 600L)
+                                          if (raw?.contains("\"ok\":true") == true) {
+                                              finish("PASS ticks=$ticks code=$httpCode cookie=${c.take(100)} $lastGlance")
+                                              return@evaluateJavascript
                                           }
+                                          if (tryTap && ticks in listOf(7, 13, 19) && raw?.contains("\"cf\":true") == true) {
+                                              tapped++
+                                              // Tap Cloudflare Turnstile widget coordinate (SkyStream fixedWidgetBox Android)
+                                              val tx = (55f * density)
+                                              val ty = (260f + (tapped - 1) * 45f) * density
+                                              val now = SystemClock.uptimeMillis()
+                                              val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, tx, ty, 0)
+                                              val up = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, tx, ty, 0)
+                                              view.dispatchTouchEvent(down)
+                                              view.dispatchTouchEvent(up)
+                                              down.recycle()
+                                              up.recycle()
+                                              Log.i("SLReproWV2", "TAPPED#$tapped (${tx.toInt()},${ty.toInt()})")
+                                          }
+                                          h.postDelayed(this, 800L)
                                       }
                                   }
                               }
-                              h.postDelayed(glanceTask, 1000L)
-                              view.loadUrl(url)
+                              h.postDelayed(glanceTask, 1200L)
+                              view.loadUrl(url, mapOf("Referer" to referer))
                           } catch (t: Throwable) {
                               finish("ERR ${t.javaClass.simpleName}:${t.message}")
                           }
@@ -215,34 +238,6 @@ jobs:
           )
           assert 'ReproProbe.start(context)' in s
           open(p, 'w').write(s)
-
-          sp = 'SoloLatino/src/main/kotlin/com/menorah/sololatino/SoloLatinoSession.kt'
-          ss = open(sp).read()
-          assert 'import android.webkit.WebViewClient' in ss
-          ss = ss.replace(
-              'import android.webkit.WebViewClient',
-              'import android.util.Log\nimport android.webkit.WebViewClient',
-              1,
-          )
-          target_diag = 'lastDiag = "status=$httpStatus ready=$readyState cf=$isCf title=${title.take(40)} body=${bodySample.take(80)} url=${pageUrl.take(80)} len=${pageText.length}"'
-          assert target_diag in ss
-          ss = ss.replace(
-              target_diag,
-              'val newDiag = "status=$httpStatus ready=$readyState cf=$isCf title=${title.take(30)} body=${bodySample.take(60)} len=${pageText.length}"; if (newDiag != lastDiag) Log.i("SLReproWV", "DIAG $targetUrl " + newDiag); ' + target_diag,
-          )
-          target_to = 'finish(Result.failure(IllegalStateException("WebView agotó el tiempo cargando SoloLatino [$lastDiag blocked=$blocked js=$jsErr]")))'
-          assert target_to in ss
-          ss = ss.replace(
-              target_to,
-              'Log.e("SLReproWV", "TIMEOUT_SITE $targetUrl $lastDiag blocked=$blocked js=$jsErr"); ' + target_to,
-          )
-          target_rg = 'override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {'
-          assert target_rg in ss
-          ss = ss.replace(
-              target_rg,
-              target_rg + ' Log.e("SLReproWV", "RENDER_GONE didCrash=${detail?.didCrash()}"); ',
-          )
-          open(sp, 'w').write(ss)
           PY
 
           set +e
@@ -272,7 +267,7 @@ jobs:
           adb shell monkey -p "$pkg" 1
 
           set +e
-          for i in $(seq 1 65); do
+          for i in $(seq 1 40); do
             sleep 5
             pid=$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true)
             log=$(adb logcat -d -s SLRepro:V SLReproFatal:V '*:S' 2>/dev/null || true)
@@ -285,19 +280,15 @@ jobs:
             fi
           done
           pid_final=$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true)
-          adb logcat -d -s SLRepro:V SLReproWV:V SLReproWV2:V SLReproFatal:V PluginManager:W AndroidRuntime:E chromium:E cr_Crash:E libc:F DEBUG:F ActivityManager:E '*:S' > /tmp/logcat.txt 2>/dev/null || true
+          adb logcat -d -s SLRepro:V SLReproWV2:V SLReproFatal:V PluginManager:W AndroidRuntime:E '*:S' > /tmp/logcat.txt 2>/dev/null || true
           python3 - "$pid_final" /tmp/logcat.txt <<'PY'
           import sys
           raw = open(sys.argv[2], errors='replace').read()
-          lines = [ln for ln in raw.splitlines() if 'tile_manager' not in ln]
-          # Put all SLRepro/SLReproWV2/Fatal/AndroidRuntime/PluginManager first, plus non-DIAG SLReproWV, plus tail
-          important = [ln for ln in lines if any(k in ln for k in ('SLRepro ', 'SLRepro:', 'SLReproWV2', 'SLReproFatal', 'TIMEOUT_', 'RENDER_GONE', 'AndroidRuntime', 'PluginManager', 'FATAL', 'DEBUG'))]
-          other = [ln for ln in lines if ln not in important and 'DIAG ' not in ln]
-          combined = f"PID_FINAL={sys.argv[1]} total_lines={len(lines)}\n--- IMPORTANT ---\n" + '\n'.join(important[-140:]) + "\n--- TAIL ---\n" + '\n'.join(other[-60:])
-          chunks = [combined[i:i+3500] for i in range(0, len(combined), 3500)]
+          text = f"PID_FINAL={sys.argv[1]}\n" + '\n'.join(raw.splitlines()[-160:])
+          chunks = [text[i:i+3500] for i in range(0, len(text), 3500)]
           for idx, ch in enumerate(chunks[:10]):
               safe = ch.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
-              print(f'::notice title=REPRO2_{idx:02d}of{len(chunks):02d}::{safe}')
+              print(f'::notice title=DEEP_{idx:02d}of{len(chunks):02d}::{safe}')
           PY
           EOF
           chmod +x /tmp/run_repro.sh
