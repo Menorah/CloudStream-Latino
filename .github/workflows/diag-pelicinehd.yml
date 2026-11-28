@@ -1,0 +1,76 @@
+name: Diag PeliCineHD Timing
+
+on:
+  push:
+    branches:
+      - 'arena/**'
+    paths:
+      - '.github/workflows/diag-pelicinehd.yml'
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe pelicinehd.com HTTP responses & latencies
+        run: |
+          python3 - <<'PY'
+          import time, urllib.request, urllib.error, ssl, concurrent.futures
+
+          ctx = ssl.create_default_context()
+          UA_MOBILE = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+          UA_DESK = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+          def fetch(path, ua=UA_MOBILE, method="GET"):
+              url = "https://pelicinehd.com" + path
+              req = urllib.request.Request(url, method=method, headers={
+                  "User-Agent": ua,
+                  "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                  "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+              })
+              t0 = time.monotonic()
+              try:
+                  with urllib.request.urlopen(req, timeout=20, context=ctx) as r:
+                      body = r.read()
+                      dt = (time.monotonic() - t0) * 1000
+                      hdrs = {k.lower(): v for k, v in r.headers.items()}
+                      return r.status, dt, len(body), hdrs, body[:800].decode("utf-8", "replace")
+              except urllib.error.HTTPError as e:
+                  body = e.read()
+                  dt = (time.monotonic() - t0) * 1000
+                  hdrs = {k.lower(): v for k, v in e.headers.items()}
+                  return e.code, dt, len(body), hdrs, body[:800].decode("utf-8", "replace")
+              except Exception as ex:
+                  dt = (time.monotonic() - t0) * 1000
+                  return -1, dt, 0, {}, repr(ex)
+
+          lines = []
+          for path in ["/", "/peliculas/", "/series/", "/release/2026/", "/category/accion/", "/wp-json/wp/v2/types"]:
+              st, dt, sz, hdrs, head = fetch(path)
+              interesting = {k: hdrs[k] for k in ["server", "cf-ray", "cf-cache-status", "cf-mitigated", "x-cache", "x-litespeed-cache", "content-type"] if k in hdrs}
+              chal = any(m in head.lower() for m in ["just a moment", "un momento", "cf-turnstile", "challenge-platform"])
+              title_snip = head[head.lower().find("<title"):head.lower().find("</title>")+8] if "<title" in head.lower() else head[:120]
+              lines.append(f"PATH {path} -> HTTP {st}, {dt:.0f}ms, {sz}B, chal={chal}, hdrs={interesting}, snip={title_snip!r}")
+
+          # Concurrency test of 27 sections
+          paths = [
+              "/peliculas/", "/series/", "/release/2026/",
+              "/category/accion/", "/category/animacion/", "/category/aventura/", "/category/belica/",
+              "/category/ciencia-ficcion/", "/category/comedia/", "/category/crimen/", "/category/documental/",
+              "/category/drama/", "/category/familia/", "/category/fantasia/", "/category/historia/",
+              "/category/kids/", "/category/misterio/", "/category/musica/", "/category/pelicula-de-tv/",
+              "/category/romance/", "/category/suspense/", "/category/terror/", "/category/western/",
+              "/category/action-adventure/", "/category/sci-fi-fantasy/", "/category/war-politics/",
+          ]
+          t_all = time.monotonic()
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+              res4 = list(ex.map(lambda p: (p, fetch(p)), paths))
+          dt_4 = (time.monotonic() - t_all) * 1000
+          codes4 = {}
+          for _, (st, dt, sz, _, _) in res4:
+              codes4[st] = codes4.get(st, 0) + 1
+          slowest4 = sorted([(dt, p, st) for p, (st, dt, _, _, _) in res4], reverse=True)[:5]
+          lines.append(f"BATCH-4 (26 urls): total={dt_4:.0f}ms codes={codes4} slowest={[(round(d), p, s) for d,p,s in slowest4]}")
+
+          for msg in lines:
+              print(f"::notice::{msg}")
+          PY
