@@ -11,14 +11,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Follow full redirect chain after rd.php -> go_ddh.php -> final embed
+      - name: Verify full video extraction on real voe/mixdrop/streamplay/streamtape & check older sitemap links
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import base64, http.cookiejar, json, os, re, ssl, subprocess, tarfile, traceback, urllib.error, urllib.parse, urllib.request
+          import base64, codecs, http.cookiejar, json, os, re, ssl, subprocess, tarfile, urllib.error, urllib.parse, urllib.request
           from pathlib import Path
 
           UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -31,7 +31,7 @@ jobs:
               def redirect_request(self, req, fp, code, msg, headers, newurl):
                   return None
 
-          opener_noredir = urllib.request.build_opener(
+          opener = urllib.request.build_opener(
               urllib.request.HTTPCookieProcessor(cj),
               NoRedirect,
               urllib.request.HTTPSHandler(context=ssl_ctx),
@@ -48,109 +48,130 @@ jobs:
                   hdrs['Origin'] = urllib.parse.urljoin(url, '/').rstrip('/')
               req = urllib.request.Request(url, data=data, headers=hdrs)
               try:
-                  with opener_noredir.open(req, timeout=12) as r:
+                  with opener.open(req, timeout=12) as r:
                       return r.status, dict(r.headers), r.geturl(), r.read()
               except urllib.error.HTTPError as e:
                   return e.code, dict(e.headers), e.geturl(), e.read()
               except Exception as e:
                   return -1, {}, url, repr(e).encode()
 
-          def follow_step_by_step(start_url, referer, max_hops=8):
-              hops = []
-              cur_url = start_url
-              cur_ref = referer
-              for _ in range(max_hops):
+          def resolve_ir(player_url, page_url):
+              cur_url = player_url.replace('/ir/player.php', '/ir/goto.php')
+              cur_ref = player_url
+              trace = []
+              for _ in range(6):
                   st, hdrs, _, b = fetch(cur_url, cur_ref)
                   txt = b.decode('utf-8', errors='replace')
                   loc = hdrs.get('Location') or hdrs.get('location')
-                  hop = {'url': cur_url, 'status': st, 'location': loc, 'len': len(txt)}
+                  trace.append((cur_url[:60], st, loc[:60] if loc else None))
                   if loc:
                       nxt = urllib.parse.urljoin(cur_url, loc)
-                      hop['next'] = nxt
-                      hops.append(hop)
+                      if not nxt.startswith('https://api.cinehdplus.org/ir/'):
+                          return nxt, trace
                       cur_ref = cur_url
                       cur_url = nxt
                       continue
-                  # check HTML form or JS redirect or meta refresh
-                  m_val = re.search(r'<input[^>]+name="url"[^>]+value="([^"]+)"', txt)
+                  # Check hidden form
+                  inputs = dict(re.findall(r'<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"', txt))
                   m_act = re.search(r'<form[^>]+action="([^"]+)"', txt)
-                  if m_val and m_act:
-                      rd_url = urllib.parse.urljoin(cur_url, m_act.group(1))
-                      hop['form_post'] = rd_url
-                      hops.append(hop)
-                      st2, hdr2, _, b2 = fetch(rd_url, cur_url, post_data={'url': m_val.group(1)})
+                  if 'vid' in inputs:
+                      raw_vid = inputs['vid']
+                      try:
+                          dec = codecs.decode(base64.b64decode(raw_vid).decode('utf-8'), 'rot_13')
+                          if dec.startswith('http'):
+                              return dec, trace + [('vid_b64_rot13', 200, dec)]
+                      except Exception:
+                          pass
+                  if inputs and m_act:
+                      act = urllib.parse.urljoin(cur_url, m_act.group(1))
+                      st2, hdr2, _, b2 = fetch(act, cur_url, post_data=inputs)
                       loc2 = hdr2.get('Location') or hdr2.get('location')
                       t2 = b2.decode('utf-8', errors='replace')
-                      hop2 = {'url': rd_url, 'method': 'POST', 'status': st2, 'location': loc2, 'len': len(t2)}
+                      trace.append((f'POST {act[:55]}', st2, loc2[:60] if loc2 else None))
                       if loc2:
-                          nxt2 = urllib.parse.urljoin(rd_url, loc2)
-                          hop2['next'] = nxt2
-                          hops.append(hop2)
-                          cur_ref = rd_url
+                          nxt2 = urllib.parse.urljoin(act, loc2)
+                          if not nxt2.startswith('https://api.cinehdplus.org/ir/'):
+                              return nxt2, trace
+                          cur_ref = act
                           cur_url = nxt2
                           continue
-                      hop2['body'] = t2[:1000]
-                      hops.append(hop2)
-                      break
-                  hop['has_packed'] = 'eval(function(p,a,c,k,e,d)' in txt
-                  hop['has_sitekey'] = 'sitekey' in txt
-                  hop['has_voe_json'] = 'type="application/json"' in txt
-                  hop['has_botlink'] = 'botlink' in txt
-                  hop['has_m3u8'] = '.m3u8' in txt
-                  hop['body_head'] = txt[:1500]
-                  hops.append(hop)
+                      inputs2 = dict(re.findall(r'<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"', t2))
+                      if 'vid' in inputs2:
+                          dec = codecs.decode(base64.b64decode(inputs2['vid']).decode('utf-8'), 'rot_13')
+                          return dec, trace + [('vid_b64_rot13', 200, dec)]
                   break
-              return hops
+              return None, trace
 
-          pages = [
+          # Test all tabs of movie + episode + 1 older movie + 1 older episode
+          test_pages = [
               'https://cinehdplus.org/pelicula-283562/el-camino-del-pequeno-guerrero/',
-              'https://cinehdplus.org/pelicula-283431/rammstein-live-in-mexico-city/',
               'https://cinehdplus.org/episodio-283423/obi-wan-kenobi-1x6/',
-              'https://cinehdplus.org/episodio-283035/el-senor-de-los-anillos-los-anillos-de-poder-3x6/',
+              'https://cinehdplus.org/pelicula-283431/rammstein-live-in-mexico-city/',
           ]
-          _, _, _, hb = fetch('https://cinehdplus.org/')
-          pages += list(dict.fromkeys(re.findall(r'https://cinehdplus\.org/pelicula-\d+/[^"\s<>]+/', hb.decode('utf-8', errors='replace'))))[:4]
+          # Also add 2 from movies-sitemap28.xml (older movies) and 2 from episodes-sitemap15.xml
           _, _, _, smb = fetch('https://cinehdplus.org/movies-sitemap28.xml')
-          pages += re.findall(r'<loc>(https://cinehdplus\.org/[^<]+)</loc>', smb.decode('utf-8', errors='replace'))[:6]
+          test_pages += re.findall(r'<loc>(https://cinehdplus\.org/[^<]+)</loc>', smb.decode('utf-8', errors='replace'))[:2]
+          _, _, _, esb = fetch('https://cinehdplus.org/episodes-sitemap15.xml')
+          test_pages += re.findall(r'<loc>(https://cinehdplus\.org/[^<]+)</loc>', esb.decode('utf-8', errors='replace'))[:2]
 
-          seen = {}
-          for p in pages:
+          resolved_embeds = []
+          for p in test_pages:
               _, _, _, b = fetch(p, 'https://cinehdplus.org/')
               txt = b.decode('utf-8', errors='replace')
+              tabs = []
               for m in re.finditer(r'<button[^>]+class="[^"]*player-tab[^"]*"[^>]*>', txt):
                   attrs = dict(re.findall(r'([a-zA-Z0-9_-]+)="([^"]*)"', m.group(0)))
-                  if attrs.get('data-type') != 'server':
+                  if attrs.get('data-type') == 'server':
+                      tabs.append(attrs)
+              print(f'PAGE {p}: {len(tabs)} tabs')
+              seen_doms = set()
+              for t in tabs:
+                  dom = t.get('data-domain', '')
+                  if dom in seen_doms:
                       continue
-                  dom = attrs.get('data-domain', '')
-                  if dom not in seen:
-                      seen[dom] = (p, attrs)
-
-          print('ALL DOMAINS COLLECTED:', list(seen.keys()))
-          results = {}
-          for dom, (p, attrs) in seen.items():
-              try:
-                  du = attrs.get('data-url', '')
+                  seen_doms.add(dom)
+                  du = t.get('data-url', '')
                   if du.startswith('//'):
                       du = 'https:' + du
-                  # Trace starting from goto.php directly AND see if player.php differs
-                  goto_direct = du.replace('/ir/player.php', '/ir/goto.php')
-                  hops = follow_step_by_step(goto_direct, du)
-                  results[dom] = {'lang': attrs.get('data-lang'), 'page': p, 'player_url': du, 'hops': hops}
-                  final_url = hops[-1]['url'] if hops else None
-                  print(f'DOM {dom}: hops={len(hops)} final={final_url} status={hops[-1].get("status") if hops else None}')
-              except Exception as ex:
-                  results[dom] = {'error': repr(ex), 'tb': traceback.format_exc()}
+                  embed, tr = resolve_ir(du, p)
+                  embed_probe = None
+                  if embed:
+                      # follow redirects on host embed
+                      cur = embed
+                      for _ in range(4):
+                          est, eh, _, eb = fetch(cur, 'https://fotise.com/')
+                          eloc = eh.get('Location') or eh.get('location')
+                          if eloc:
+                              cur = urllib.parse.urljoin(cur, eloc)
+                              continue
+                          et = eb.decode('utf-8', errors='replace')
+                          embed_probe = {
+                              'final_host_url': cur,
+                              'status': est,
+                              'len': len(et),
+                              'has_packed': 'eval(function(p,a,c,k,e,d)' in et,
+                              'has_sitekey': 'sitekey' in et,
+                              'has_voe_json': 'type="application/json"' in et,
+                              'has_botlink': 'botlink' in et,
+                              'has_m3u8': '.m3u8' in et,
+                              'title': (re.search(r'<title>(.*?)</title>', et, re.S).group(1).strip() if re.search(r'<title>(.*?)</title>', et, re.S) else None),
+                              'snippet': et[:500],
+                          }
+                          break
+                  rec = {'page': p, 'domain': dom, 'lang': t.get('data-lang'), 'embed': embed, 'trace': tr, 'embed_probe': embed_probe}
+                  resolved_embeds.append(rec)
+                  print(f'  [{dom}] -> {embed} | probe={embed_probe["status"] if embed_probe else None} final={embed_probe["final_host_url"] if embed_probe else None}')
 
-          work = Path('/tmp/full_hops')
+          work = Path('/tmp/embed_probe')
           work.mkdir(parents=True, exist_ok=True)
-          (work / 'results.json').write_text(json.dumps(results, indent=2, ensure_ascii=False))
-          bundle = Path('/tmp/full_hops.tar.gz')
+          (work / 'embeds.json').write_text(json.dumps(resolved_embeds, indent=2, ensure_ascii=False))
+          bundle = Path('/tmp/embed_probe.tar.gz')
           with tarfile.open(bundle, 'w:gz') as tf:
-              tf.add(work, arcname='full_hops')
+              tf.add(work, arcname='embed_probe')
           bundle_bytes = bundle.read_bytes()
           payload_file = Path('/tmp/blob_payload.json')
           payload_file.write_bytes(json.dumps({'content': base64.b64encode(bundle_bytes).decode('ascii'), 'encoding': 'base64'}).encode('utf-8'))
           out = subprocess.check_output(['gh', 'api', '--method', 'POST', f'/repos/{os.environ["REPO"]}/git/blobs', '--input', str(payload_file)], text=True)
           blob_sha = json.loads(out)['sha']
-          print(f'::notice::HOPS_BLOB_SHA={blob_sha} SIZE={len(bundle_bytes)}')
+          print(f'::notice::EMBED_BLOB_SHA={blob_sha} SIZE={len(bundle_bytes)}')
           PY
