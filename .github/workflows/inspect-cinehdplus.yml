@@ -1,0 +1,94 @@
+name: Inspect CineHDPlus Archive & Live Site
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch tmpfiles zip and probe live cinehdplus.org
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, tarfile, urllib.request, zipfile
+          from pathlib import Path
+
+          work = Path('/tmp/cinehd_work')
+          work.mkdir(parents=True, exist_ok=True)
+          zip_path = work / 'cinehdplus.org.zip'
+
+          url = 'https://tmpfiles.org/wgAzvwm05NdZ/cinehdplus.org.zip'
+          req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'})
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              data = resp.read()
+              ct = resp.headers.get('Content-Type', '')
+
+          if not data.startswith(b'PK'):
+              text = data.decode('utf-8', errors='replace')
+              m = re.search(r'https?://tmpfiles\.org/dl/[^\s"\'<>]+', text) or re.search(r'href=["\'](/dl/[^"\']+)["\']', text)
+              dl_url = m.group(0) if m and m.group(0).startswith('http') else ('https://tmpfiles.org' + m.group(1) if m else 'https://tmpfiles.org/dl/wgAzvwm05NdZ/cinehdplus.org.zip')
+              print('Resolved tmpfiles dl_url:', dl_url)
+              req2 = urllib.request.Request(dl_url, headers={'User-Agent': 'Mozilla/5.0', 'Referer': url})
+              with urllib.request.urlopen(req2, timeout=60) as resp2:
+                  data = resp2.read()
+
+          zip_path.write_bytes(data)
+          print('Downloaded bytes:', len(data), 'magic:', data[:4])
+
+          extracted = work / 'extracted'
+          extracted.mkdir(exist_ok=True)
+          if data.startswith(b'PK'):
+              with zipfile.ZipFile(zip_path) as zf:
+                  zf.extractall(extracted)
+                  names = zf.namelist()
+              print('Zip entries:', len(names))
+              for n in names[:80]:
+                  print('  entry:', n)
+          else:
+              (extracted / 'raw_response.bin').write_bytes(data[:20000])
+
+          live_dir = work / 'live'
+          live_dir.mkdir(exist_ok=True)
+          for fname, target in [
+              ('home.html', 'https://cinehdplus.org/'),
+              ('movies.html', 'https://cinehdplus.org/peliculas/'),
+              ('series.html', 'https://cinehdplus.org/series/'),
+              ('search.html', 'https://cinehdplus.org/?s=avengers'),
+              ('robots.txt', 'https://cinehdplus.org/robots.txt'),
+              ('sitemap.xml', 'https://cinehdplus.org/sitemap_index.xml'),
+          ]:
+              try:
+                  r = urllib.request.Request(target, headers={
+                      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                      'Accept-Language': 'es-419,es;q=0.9,en;q=0.8',
+                  })
+                  with urllib.request.urlopen(r, timeout=25) as resp:
+                      body = resp.read()
+                      (live_dir / fname).write_bytes(body)
+                      print(f'LIVE {target} -> {resp.status} len={len(body)} url={resp.geturl()}')
+              except Exception as e:
+                  err_body = ''
+                  if hasattr(e, 'read'):
+                      err_body = e.read().decode('utf-8', errors='replace')[:500]
+                  (live_dir / (fname + '.err.txt')).write_text(f'{e}\n{err_body}')
+                  print(f'LIVE {target} -> ERR {e}')
+
+          bundle = work / 'bundle.tar.gz'
+          with tarfile.open(bundle, 'w:gz') as tf:
+              tf.add(extracted, arcname='extracted')
+              tf.add(live_dir, arcname='live')
+
+          bundle_bytes = bundle.read_bytes()
+          print('Bundle size:', len(bundle_bytes))
+          payload = json.dumps({'content': base64.b64encode(bundle_bytes).decode('ascii'), 'encoding': 'base64'}).encode('utf-8')
+          payload_file = work / 'blob_payload.json'
+          payload_file.write_bytes(payload)
+          out = subprocess.check_output(['gh', 'api', '--method', 'POST', f'/repos/{os.environ["REPO"]}/git/blobs', '--input', str(payload_file)], text=True)
+          blob_sha = json.loads(out)['sha']
+          print(f'::notice::BUNDLE_BLOB_SHA={blob_sha} SIZE={len(bundle_bytes)}')
+          PY
