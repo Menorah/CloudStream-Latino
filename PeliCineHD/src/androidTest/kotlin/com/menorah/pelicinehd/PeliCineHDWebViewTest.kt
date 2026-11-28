@@ -140,7 +140,8 @@ class PeliCineHDWebViewTest {
             userAgent = SiteClient.cleanBrowserUserAgent(WebSettings.getDefaultUserAgent(context)),
             testResponse = { request ->
                 val path = request.url.path ?: "/"
-                hits.computeIfAbsent(path) { AtomicInteger(0) }.incrementAndGet()
+                val counter = hits[path] ?: AtomicInteger(0).also { hits.putIfAbsent(path, it) }
+                (hits[path] ?: counter).incrementAndGet()
                 when (path) {
                     "/movies/" -> fake(200, "text/html", """<html><head><title>Movies</title></head><body><main><ul class="post-lst"><li><article class="post movies"><h2 class="entry-title">Película Inicial</h2><a href="/movies/inicial/" class="lnk-blk"></a></article></li></ul></main></body></html>""")
                     "/series/" -> fake(200, "text/html", """<main><ul class="post-lst"><li><article class="post series"><h2 class="entry-title">Serie Paralela</h2><a href="/series/serie-paralela/" class="lnk-blk"></a></article></li></ul></main>""")
