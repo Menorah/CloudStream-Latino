@@ -577,7 +577,7 @@ class SoloLatinoMarkupTest {
         val cf1020 = "<html><title>Access denied | embed69.org used Cloudflare to restrict access</title><body>Error code: 1020</body></html>"
         assertTrue(SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(200, cf1020))
         assertTrue(SoloLatinoSessionHelper.looksLikeCloudflareAccessDenied(403, cf1020))
-        assertTrue(SoloLatinoSessionHelper.looksLikeCloudflareChallenge(403, cf1020))
+        assertFalse(SoloLatinoSessionHelper.looksLikeCloudflareChallenge(403, cf1020))
 
         val chromiumErr = "<html><head><title>Webpage not available</title></head><!-- Upside down Android --></html>"
         assertTrue(SoloLatinoSessionHelper.isChromiumErrorPage(chromiumErr))
