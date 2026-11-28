@@ -11,63 +11,106 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Download zip and probe live hdfull.org
+      - name: Probe tmpfiles zip and live hdfull.org
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          mkdir -p /tmp/hdfull_bundle/extracted /tmp/hdfull_bundle/live
-          curl -fSL "https://tmpfiles.org/dl/wgAd3Doo3OhS/hdfull.org.zip" -o /tmp/hdfull.zip \
-            || curl -fSL "https://tmpfiles.org/wgAd3Doo3OhS/hdfull.org.zip" -o /tmp/hdfull.zip
-          file /tmp/hdfull.zip
-          unzip -q /tmp/hdfull.zip -d /tmp/hdfull_bundle/extracted
-
           python3 - <<'PY'
-          import base64, http.cookiejar, json, os, re, ssl, subprocess, urllib.error, urllib.request
+          import base64, http.cookiejar, io, json, os, re, ssl, subprocess, tarfile, urllib.error, urllib.request, zipfile
           from pathlib import Path
 
           UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          bundle = Path('/tmp/hdfull_bundle')
+          ext = bundle / 'extracted'
+          live = bundle / 'live'
+          ext.mkdir(parents=True, exist_ok=True)
+          live.mkdir(parents=True, exist_ok=True)
+
           cj = http.cookiejar.CookieJar()
           ssl_ctx = ssl.create_default_context()
           ssl_ctx.check_hostname = False
           ssl_ctx.verify_mode = ssl.CERT_NONE
           opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj), urllib.request.HTTPSHandler(context=ssl_ctx))
 
-          live_dir = Path('/tmp/hdfull_bundle/live')
-          meta = {'extracted_files': [], 'live': {}}
-          for p in sorted(Path('/tmp/hdfull_bundle/extracted').rglob('*')):
-              if p.is_file():
-                  meta['extracted_files'].append({'path': str(p.relative_to('/tmp/hdfull_bundle/extracted')), 'size': p.stat().st_size})
-
-          urls = {
-              'home.html': 'https://hdfull.org/',
-              'login.html': 'https://hdfull.org/login',
-              'peliculas.html': 'https://hdfull.org/peliculas',
-              'series.html': 'https://hdfull.org/series',
-              'buscar.html': 'https://hdfull.org/buscar',
-              'robots.txt': 'https://hdfull.org/robots.txt',
-          }
-          for fname, u in urls.items():
-              req = urllib.request.Request(u, headers={'User-Agent': UA, 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8'})
+          def fetch(url, ref=None):
+              hdrs = {'User-Agent': UA, 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8'}
+              if ref: hdrs['Referer'] = ref
+              req = urllib.request.Request(url, headers=hdrs)
               try:
-                  with opener.open(req, timeout=15) as r:
-                      body = r.read()
-                      (live_dir / fname).write_bytes(body)
-                      meta['live'][fname] = {'status': r.status, 'final': r.geturl(), 'len': len(body), 'cookies': [f"{c.name}={c.value[:20]}" for c in cj]}
+                  with opener.open(req, timeout=20) as r:
+                      return r.status, r.geturl(), dict(r.headers), r.read()
               except urllib.error.HTTPError as e:
-                  body = e.read()
-                  (live_dir / fname).write_bytes(body)
-                  meta['live'][fname] = {'status': e.code, 'final': e.geturl(), 'len': len(body), 'headers': dict(e.headers)}
+                  return e.code, e.geturl(), dict(e.headers), e.read()
               except Exception as e:
-                  meta['live'][fname] = {'status': -1, 'error': repr(e)}
+                  return -1, url, {}, repr(e).encode('utf-8')
 
-          (live_dir / 'meta.json').write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-          subprocess.check_call(['tar', '-czf', '/tmp/hdfull_bundle.tar.gz', '-C', '/tmp/hdfull_bundle', '.'])
+          meta = {'zip_probe': {}, 'extracted_files': [], 'live': {}}
+
+          # 1) Try tmpfiles.org zip
+          zip_url = 'https://tmpfiles.org/wgAd3Doo3OhS/hdfull.org.zip'
+          st, fin, hdrs, body = fetch(zip_url)
+          meta['zip_probe']['landing'] = {'status': st, 'final': fin, 'len': len(body), 'head': body[:300].decode('utf-8', 'replace')}
+          zip_bytes = None
+          if body[:4] == b'PK\x03\x04':
+              zip_bytes = body
+          else:
+              html = body.decode('utf-8', 'replace')
+              dl_candidates = re.findall(r'https?://tmpfiles\.org/dl/[^"\'\s<>]+', html)
+              dl_candidates.append('https://tmpfiles.org/dl/wgAd3Doo3OhS/hdfull.org.zip')
+              for cand in dl_candidates:
+                  st2, fin2, hdrs2, body2 = fetch(cand, ref=zip_url)
+                  meta['zip_probe'][cand] = {'status': st2, 'final': fin2, 'len': len(body2), 'magic': body2[:8].hex(), 'ct': hdrs2.get('Content-Type', '')}
+                  if body2[:4] == b'PK\x03\x04':
+                      zip_bytes = body2
+                      break
+
+          if zip_bytes:
+              with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+                  zf.extractall(ext)
+              for p in sorted(ext.rglob('*')):
+                  if p.is_file():
+                      meta['extracted_files'].append({'path': str(p.relative_to(ext)), 'size': p.stat().st_size})
+
+          # 2) Probe live hdfull.org
+          cj_live = http.cookiejar.CookieJar()
+          opener_live = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj_live), urllib.request.HTTPSHandler(context=ssl_ctx))
+          def fetch_live(url, ref=None):
+              hdrs = {'User-Agent': UA, 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8'}
+              if ref: hdrs['Referer'] = ref
+              req = urllib.request.Request(url, headers=hdrs)
+              try:
+                  with opener_live.open(req, timeout=20) as r:
+                      return r.status, r.geturl(), dict(r.headers), r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.geturl(), dict(e.headers), e.read()
+              except Exception as e:
+                  return -1, url, {}, repr(e).encode('utf-8')
+
+          for fname, u in [
+              ('home.html', 'https://hdfull.org/'),
+              ('login.html', 'https://hdfull.org/login'),
+              ('peliculas.html', 'https://hdfull.org/peliculas'),
+              ('series.html', 'https://hdfull.org/series'),
+              ('buscar.html', 'https://hdfull.org/buscar'),
+              ('robots.txt', 'https://hdfull.org/robots.txt'),
+          ]:
+              st, fin, hdrs, body = fetch_live(u, 'https://hdfull.org/')
+              (live / fname).write_bytes(body)
+              meta['live'][fname] = {
+                  'status': st, 'final': fin, 'len': len(body),
+                  'cookies': [f"{c.name}={c.value[:20]}" for c in cj_live],
+                  'title': (re.search(r'<title[^>]*>(.*?)</title>', body.decode('utf-8', 'replace'), re.S | re.I) or [None, ''])[1].strip()[:120],
+              }
+
+          (live / 'meta.json').write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+          subprocess.check_call(['tar', '-czf', '/tmp/hdfull_bundle.tar.gz', '-C', str(bundle), '.'])
+          sz = Path('/tmp/hdfull_bundle.tar.gz').stat().st_size
+          print(f'TAR_SIZE={sz}')
           b64 = base64.b64encode(Path('/tmp/hdfull_bundle.tar.gz').read_bytes()).decode('ascii')
           Path('/tmp/blob_payload.json').write_text(json.dumps({'content': b64, 'encoding': 'base64'}))
           res = subprocess.check_output(['gh', 'api', '--method', 'POST', f'/repos/{os.environ["REPO"]}/git/blobs', '--input', '/tmp/blob_payload.json'], text=True)
           blob_sha = json.loads(res)['sha']
           print(f'::notice::HDFULL_BLOB_SHA={blob_sha}')
-          print(json.dumps(meta, indent=2, ensure_ascii=False)[:3500])
           PY
