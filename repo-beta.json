@@ -1,9 +1,9 @@
 {
-  "name": "CloudStream Latino (beta)",
-  "iconUrl": "https://github.com/Menorah/CloudStream-Latino/releases/download/beta/repo-icon.png",
-  "description": "Canal beta de las extensiones CloudStream Latino",
+  "name": "Cloudy-Latino (beta)",
+  "iconUrl": "https://github.com/Menorah/Cloudy-Latino/releases/download/beta/repo-icon.png",
+  "description": "Canal beta de las extensiones Cloudy-Latino",
   "manifestVersion": 1,
   "pluginLists": [
-    "https://github.com/Menorah/CloudStream-Latino/releases/download/beta/plugins.json"
+    "https://github.com/Menorah/Cloudy-Latino/releases/download/beta/plugins.json"
   ]
 }

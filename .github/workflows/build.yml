@@ -87,7 +87,7 @@ jobs:
               assert p.get('language') == 'es-419', p
               icon = p.get('iconUrl') or ''
               assert icon.startswith('https://') and not icon.lower().endswith('.svg'), p
-              prefix = 'https://raw.githubusercontent.com/Menorah/CloudStream-Latino/main/'
+              prefix = 'https://raw.githubusercontent.com/Menorah/Cloudy-Latino/main/'
               if icon.startswith(prefix):
                   asset = pathlib.Path(icon[len(prefix):])
                   assert asset.is_file() and asset.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), (p, asset)
@@ -101,7 +101,7 @@ jobs:
           path: output/
           if-no-files-found: error
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
