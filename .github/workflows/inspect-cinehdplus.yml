@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Trace player.php -> goto.php -> POST rd.php -> host embed across all server types
+      - name: Follow full redirect chain after rd.php -> go_ddh.php -> final embed
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,43 +55,52 @@ jobs:
               except Exception as e:
                   return -1, {}, url, repr(e).encode()
 
-          def resolve_via_flow(player_url, page_url):
-              st1, h1, u1, b1 = fetch(player_url, page_url)
-              t1 = b1.decode('utf-8', errors='replace')
-              m_goto = re.search(r'href="([^"]*goto\.php[^"]*)"', t1)
-              if not m_goto:
-                  return {'err': f'no goto in player (st={st1})'}
-              goto_url = urllib.parse.urljoin(player_url, m_goto.group(1))
-              st2, h2, u2, b2 = fetch(goto_url, player_url)
-              t2 = b2.decode('utf-8', errors='replace')
-              m_act = re.search(r'<form[^>]+action="([^"]+)"', t2)
-              m_val = re.search(r'<input[^>]+name="url"[^>]+value="([^"]+)"', t2)
-              if not m_val:
-                  return {'err': f'no form url in goto (st={st2})', 'goto_url': goto_url}
-              rd_url = urllib.parse.urljoin(goto_url, m_act.group(1) if m_act else 'rd.php')
-              st3, h3, u3, b3 = fetch(rd_url, goto_url, post_data={'url': m_val.group(1)})
-              loc3 = h3.get('Location') or h3.get('location')
-              return {
-                  'player_url': player_url,
-                  'goto_url': goto_url,
-                  'rd_url': rd_url,
-                  'rd_status': st3,
-                  'rd_location': loc3,
-                  'rd_body': b3.decode('utf-8', errors='replace')[:400] if not loc3 else ''
-              }
-
-          def resolve_direct_goto(player_url, page_url):
-              goto_url = player_url.replace('/ir/player.php', '/ir/goto.php')
-              st2, h2, u2, b2 = fetch(goto_url, page_url)
-              t2 = b2.decode('utf-8', errors='replace')
-              m_act = re.search(r'<form[^>]+action="([^"]+)"', t2)
-              m_val = re.search(r'<input[^>]+name="url"[^>]+value="([^"]+)"', t2)
-              if not m_val:
-                  return {'err': f'no form url (st={st2})'}
-              rd_url = urllib.parse.urljoin(goto_url, m_act.group(1) if m_act else 'rd.php')
-              st3, h3, u3, b3 = fetch(rd_url, goto_url, post_data={'url': m_val.group(1)})
-              loc3 = h3.get('Location') or h3.get('location')
-              return {'direct_rd_status': st3, 'direct_rd_location': loc3}
+          def follow_step_by_step(start_url, referer, max_hops=8):
+              hops = []
+              cur_url = start_url
+              cur_ref = referer
+              for _ in range(max_hops):
+                  st, hdrs, _, b = fetch(cur_url, cur_ref)
+                  txt = b.decode('utf-8', errors='replace')
+                  loc = hdrs.get('Location') or hdrs.get('location')
+                  hop = {'url': cur_url, 'status': st, 'location': loc, 'len': len(txt)}
+                  if loc:
+                      nxt = urllib.parse.urljoin(cur_url, loc)
+                      hop['next'] = nxt
+                      hops.append(hop)
+                      cur_ref = cur_url
+                      cur_url = nxt
+                      continue
+                  # check HTML form or JS redirect or meta refresh
+                  m_val = re.search(r'<input[^>]+name="url"[^>]+value="([^"]+)"', txt)
+                  m_act = re.search(r'<form[^>]+action="([^"]+)"', txt)
+                  if m_val and m_act:
+                      rd_url = urllib.parse.urljoin(cur_url, m_act.group(1))
+                      hop['form_post'] = rd_url
+                      hops.append(hop)
+                      st2, hdr2, _, b2 = fetch(rd_url, cur_url, post_data={'url': m_val.group(1)})
+                      loc2 = hdr2.get('Location') or hdr2.get('location')
+                      t2 = b2.decode('utf-8', errors='replace')
+                      hop2 = {'url': rd_url, 'method': 'POST', 'status': st2, 'location': loc2, 'len': len(t2)}
+                      if loc2:
+                          nxt2 = urllib.parse.urljoin(rd_url, loc2)
+                          hop2['next'] = nxt2
+                          hops.append(hop2)
+                          cur_ref = rd_url
+                          cur_url = nxt2
+                          continue
+                      hop2['body'] = t2[:1000]
+                      hops.append(hop2)
+                      break
+                  hop['has_packed'] = 'eval(function(p,a,c,k,e,d)' in txt
+                  hop['has_sitekey'] = 'sitekey' in txt
+                  hop['has_voe_json'] = 'type="application/json"' in txt
+                  hop['has_botlink'] = 'botlink' in txt
+                  hop['has_m3u8'] = '.m3u8' in txt
+                  hop['body_head'] = txt[:1500]
+                  hops.append(hop)
+                  break
+              return hops
 
           pages = [
               'https://cinehdplus.org/pelicula-283562/el-camino-del-pequeno-guerrero/',
@@ -104,7 +113,7 @@ jobs:
           _, _, _, smb = fetch('https://cinehdplus.org/movies-sitemap28.xml')
           pages += re.findall(r'<loc>(https://cinehdplus\.org/[^<]+)</loc>', smb.decode('utf-8', errors='replace'))[:6]
 
-          seen_domain_lang = {}
+          seen = {}
           for p in pages:
               _, _, _, b = fetch(p, 'https://cinehdplus.org/')
               txt = b.decode('utf-8', errors='replace')
@@ -113,51 +122,35 @@ jobs:
                   if attrs.get('data-type') != 'server':
                       continue
                   dom = attrs.get('data-domain', '')
-                  if dom not in seen_domain_lang:
-                      seen_domain_lang[dom] = (p, attrs)
+                  if dom not in seen:
+                      seen[dom] = (p, attrs)
 
+          print('ALL DOMAINS COLLECTED:', list(seen.keys()))
           results = {}
-          for dom, (p, attrs) in seen_domain_lang.items():
+          for dom, (p, attrs) in seen.items():
               try:
                   du = attrs.get('data-url', '')
                   if du.startswith('//'):
                       du = 'https:' + du
-                  full = resolve_via_flow(du, p)
-                  shortcut = resolve_direct_goto(du, p)
-                  target = full.get('rd_location') or shortcut.get('direct_rd_location')
-                  embed_info = None
-                  if target and target.startswith('http'):
-                      est, ehdr, _, eb = fetch(target, full.get('rd_url'))
-                      et = eb.decode('utf-8', errors='replace')
-                      embed_info = {
-                          'status': est,
-                          'loc': ehdr.get('Location') or ehdr.get('location'),
-                          'has_packed': 'eval(function(p,a,c,k,e,d)' in et,
-                          'has_sitekey': 'sitekey' in et,
-                          'has_voe_json': 'type="application/json"' in et,
-                          'has_botlink': 'botlink' in et,
-                          'has_m3u8': '.m3u8' in et,
-                          'snippet': et[:400],
-                      }
-                  results[dom] = {
-                      'lang': attrs.get('data-lang'),
-                      'full': full,
-                      'shortcut': shortcut,
-                      'embed_info': embed_info,
-                  }
+                  # Trace starting from goto.php directly AND see if player.php differs
+                  goto_direct = du.replace('/ir/player.php', '/ir/goto.php')
+                  hops = follow_step_by_step(goto_direct, du)
+                  results[dom] = {'lang': attrs.get('data-lang'), 'page': p, 'player_url': du, 'hops': hops}
+                  final_url = hops[-1]['url'] if hops else None
+                  print(f'DOM {dom}: hops={len(hops)} final={final_url} status={hops[-1].get("status") if hops else None}')
               except Exception as ex:
                   results[dom] = {'error': repr(ex), 'tb': traceback.format_exc()}
 
-          work = Path('/tmp/rd_probe')
+          work = Path('/tmp/full_hops')
           work.mkdir(parents=True, exist_ok=True)
           (work / 'results.json').write_text(json.dumps(results, indent=2, ensure_ascii=False))
-          bundle = Path('/tmp/rd_probe.tar.gz')
+          bundle = Path('/tmp/full_hops.tar.gz')
           with tarfile.open(bundle, 'w:gz') as tf:
-              tf.add(work, arcname='rd_probe')
+              tf.add(work, arcname='full_hops')
           bundle_bytes = bundle.read_bytes()
           payload_file = Path('/tmp/blob_payload.json')
           payload_file.write_bytes(json.dumps({'content': base64.b64encode(bundle_bytes).decode('ascii'), 'encoding': 'base64'}).encode('utf-8'))
           out = subprocess.check_output(['gh', 'api', '--method', 'POST', f'/repos/{os.environ["REPO"]}/git/blobs', '--input', str(payload_file)], text=True)
           blob_sha = json.loads(out)['sha']
-          print(f'::notice::RD_BLOB_SHA={blob_sha} SIZE={len(bundle_bytes)}')
+          print(f'::notice::HOPS_BLOB_SHA={blob_sha} SIZE={len(bundle_bytes)}')
           PY
