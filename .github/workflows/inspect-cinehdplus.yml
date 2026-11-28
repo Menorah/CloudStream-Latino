@@ -18,7 +18,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import base64, http.cookiejar, json, os, re, ssl, subprocess, tarfile, urllib.error, urllib.request
+          import base64, http.cookiejar, json, os, re, ssl, subprocess, urllib.error, urllib.request
           from pathlib import Path
 
           UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -37,9 +37,10 @@ jobs:
                       return r.status, r.geturl(), r.read().decode('utf-8', errors='replace')
               except urllib.error.HTTPError as e:
                   return e.code, e.geturl(), e.read().decode('utf-8', errors='replace')
+              except Exception as e:
+                  return -1, url, repr(e)
 
           data = {}
-          # 1. Check genre pagination & /peliculas/?genre=accion&page=2 or /peliculas/page/2/?genre=accion
           for gurl in [
               'https://cinehdplus.org/genero/accion/',
               'https://cinehdplus.org/genero/accion/page/2/',
@@ -50,9 +51,9 @@ jobs:
           ]:
               st, fin, txt = get(gurl, 'https://cinehdplus.org/')
               cards = len(set(re.findall(r'https://cinehdplus\.org/(?:pelicula|series-tv|coleccion)-\d+/', txt)))
-              data[gurl] = {'status': st, 'final': fin, 'cards': cards}
+              pag = re.findall(r'href="([^"]+/page/\d+[^"]*)"', txt)[:6]
+              data[gurl] = {'status': st, 'final': fin, 'cards': cards, 'pag': pag}
 
-          # 2. Check full HTML of voe.sx/e/9w8tbxggqbzr, mixdrop.top/e/1nn8mqw0a0gpn4, streamtape.to/e/dgrwWpvdx3hkrdp
           for name, u in [
               ('voe', 'https://voe.sx/e/9w8tbxggqbzr'),
               ('mixdrop', 'https://mixdrop.top/e/1nn8mqw0a0gpn4'),
@@ -64,7 +65,7 @@ jobs:
                   m = re.search(r"window\.location\.href\s*=\s*['\"]([^'\"]+)['\"]", txt)
                   if m:
                       st2, fin2, txt2 = get(m.group(1), u)
-                      data['voe_hop2'] = {'status': st2, 'final': fin2, 'len': len(txt2), 'has_json': 'type="application/json"' in txt2, 'snippet': txt2[:1000]}
+                      data['voe_hop2'] = {'status': st2, 'final': fin2, 'len': len(txt2), 'has_json': 'type="application/json"' in txt2, 'snippet': txt2[:1200]}
               if name == 'streamtape':
                   bot = re.findall(r"[^\n]*botlink[^\n]*", txt)
                   data['streamtape_bot'] = bot
