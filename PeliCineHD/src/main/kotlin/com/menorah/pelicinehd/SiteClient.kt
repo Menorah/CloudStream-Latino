@@ -3,6 +3,7 @@ package com.menorah.pelicinehd
 import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebSettings
+import com.lagradost.cloudstream3.app
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.net.URI

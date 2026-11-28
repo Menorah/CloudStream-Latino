@@ -633,9 +633,9 @@ class PeliCineHDMarkupTest {
         val httpFailures = java.util.concurrent.atomic.AtomicInteger(0)
         val httpSuccesses = java.util.concurrent.atomic.AtomicInteger(0)
         val browserCalls = java.util.concurrent.atomic.AtomicInteger(0)
-        @Volatile var cookie = ""
+        val cookie = java.util.concurrent.atomic.AtomicReference("")
         val cookies = object : CookieStore {
-            override fun getCookie(url: String): String = cookie
+            override fun getCookie(url: String): String = cookie.get()
             override fun flush() = Unit
         }
         val http = object : SiteTransport {
@@ -655,7 +655,7 @@ class PeliCineHDMarkupTest {
             override suspend fun get(url: String, headers: Map<String, String>): SiteResponse {
                 browserCalls.incrementAndGet()
                 delay(40)
-                cookie = "cf_clearance=fresh"
+                cookie.set("cf_clearance=fresh")
                 return SiteResponse(200, url, "<html>browser:$url</html>")
             }
             override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>) =
