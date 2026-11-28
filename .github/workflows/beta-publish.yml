@@ -23,7 +23,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Compilar y probar los dieciséis complementos
+      - name: Compilar y probar los diecisiete complementos
         shell: bash
         env:
           GNULAHD_LIVE: 'true'
@@ -36,7 +36,7 @@ jobs:
             :CinecalidadAM:testDebugUnitTest :CinecalidadMY:testDebugUnitTest :RePelisHD:testDebugUnitTest \
             :PoseidonHD2:testDebugUnitTest :RePelis24Shop:testDebugUnitTest :PeliCineHD:testDebugUnitTest \
             :CinecalidadOrg:testDebugUnitTest :Cuevana3v:testDebugUnitTest :PelisJuanita:testDebugUnitTest \
-            :GnulaHD:testDebugUnitTest :Pelis182:testDebugUnitTest :CineHDPlus:testDebugUnitTest make makePluginsJson --stacktrace > build-log.txt 2>&1
+            :GnulaHD:testDebugUnitTest :Pelis182:testDebugUnitTest :CineHDPlus:testDebugUnitTest :HDFull:testDebugUnitTest make makePluginsJson --stacktrace > build-log.txt 2>&1
           status=$?
           tail -60 build-log.txt
           if [ "$status" -ne 0 ]; then
@@ -77,6 +77,7 @@ jobs:
           cp GnulaHD/build/GnulaHD.cs3 output/
           cp Pelis182/build/Pelis182.cs3 output/
           cp CineHDPlus/build/CineHDPlus.cs3 output/
+          cp HDFull/build/HDFull.cs3 output/
           cp assets/repo-icon.png output/repo-icon.png
           python3 - <<'PY'
           import json, pathlib
@@ -95,7 +96,7 @@ jobs:
               'AnimeOnlineNinja.cs3', 'VerAni.cs3', 'Latanime.cs3', 'Repelis24CZ.cs3', 'CinecalidadAM.cs3',
               'CinecalidadMY.cs3', 'RePelisHD.cs3', 'PoseidonHD2.cs3', 'RePelis24Shop.cs3',
               'PeliCineHD.cs3', 'CinecalidadOrg.cs3', 'Cuevana3v.cs3', 'PelisJuanita.cs3', 'GnulaHD.cs3', 'Pelis182.cs3',
-              'CineHDPlus.cs3',
+              'CineHDPlus.cs3', 'HDFull.cs3',
           }
           assert names == expected, (sorted(names), sorted(expected))
           for name in expected:
