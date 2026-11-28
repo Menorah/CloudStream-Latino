@@ -30,6 +30,7 @@ jobs:
 
           import android.content.Context
           import android.util.Log
+          import com.lagradost.cloudstream3.MainPageRequest
           import com.lagradost.cloudstream3.SubtitleFile
           import com.lagradost.cloudstream3.app
           import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -171,12 +172,14 @@ jobs:
                       Log.i("SLV5", "SEARCH_LIVE ok=${searchRes.isSuccess} ms=${System.currentTimeMillis() - tSearchStart} size=${searchRes.getOrNull()?.size}")
 
                       val tMainStart = System.currentTimeMillis()
-                      val mainRes = runCatching { provider.getMainPage(1, provider.mainPage[2]) }
+                      val mp2 = provider.mainPage[2]
+                      val mainRes = runCatching { provider.getMainPage(1, MainPageRequest(mp2.name, mp2.data, mp2.horizontalImages)) }
                       Log.i("SLV5", "MAIN_CAT3 ok=${mainRes.isSuccess} ms=${System.currentTimeMillis() - tMainStart} items=${mainRes.getOrNull()?.items?.sumOf { it.list.size }}")
 
                       // Second category should return almost instantly via host cooldown when Chrome 109 cannot solve Turnstile
                       val tMain2Start = System.currentTimeMillis()
-                      val mainRes2 = runCatching { provider.getMainPage(1, provider.mainPage[3]) }
+                      val mp3 = provider.mainPage[3]
+                      val mainRes2 = runCatching { provider.getMainPage(1, MainPageRequest(mp3.name, mp3.data, mp3.horizontalImages)) }
                       Log.i("SLV5", "MAIN_CAT4_COOLDOWN ok=${mainRes2.isSuccess} ms=${System.currentTimeMillis() - tMain2Start} items=${mainRes2.getOrNull()?.items?.sumOf { it.list.size }}")
 
                       // 3) Live Embed69 extraction check (when runner IP passes CF)

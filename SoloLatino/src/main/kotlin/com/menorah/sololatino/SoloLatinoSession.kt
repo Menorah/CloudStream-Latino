@@ -907,6 +907,8 @@ internal object SoloLatinoWebTransport {
                 val view = container.view
                 resolvedUa = runCatching { view.settings.userAgentString }.getOrDefault(overrideUserAgent.orEmpty())
 
+                lateinit var glanceCheckFn: (Int) -> Unit
+
                 fun readClearedPageAndFinish(expectedGen: Int) {
                     if (finished.get() || generation != expectedGen || extractionStarted) return
                     extractionStarted = true
@@ -917,7 +919,7 @@ internal object SoloLatinoWebTransport {
                             val page = parseJsonObject(raw)
                             if (page == null) {
                                 extractionStarted = false
-                                handler.postDelayed({ glanceCheck(expectedGen) }, 300L)
+                                handler.postDelayed({ glanceCheckFn(expectedGen) }, 300L)
                                 return@evaluateJavascript
                             }
                             val pageUrl = page.optString("url").ifBlank { targetUrl }
@@ -936,7 +938,7 @@ internal object SoloLatinoWebTransport {
                             }
                             if (SoloLatinoSessionHelper.looksLikeCloudflareChallenge(httpStatus, pageText)) {
                                 extractionStarted = false
-                                handler.postDelayed({ glanceCheck(expectedGen) }, 650L)
+                                handler.postDelayed({ glanceCheckFn(expectedGen) }, 650L)
                                 return@evaluateJavascript
                             }
                             val onAllowedPage = allowedHost(pageUrl)
@@ -981,63 +983,63 @@ internal object SoloLatinoWebTransport {
                         }
                     }.onFailure {
                         extractionStarted = false
-                        if (!finished.get()) handler.postDelayed({ glanceCheck(expectedGen) }, 500L)
+                        if (!finished.get()) handler.postDelayed({ glanceCheckFn(expectedGen) }, 500L)
                     }
                 }
 
-                @Suppress("UNUSED_PARAMETER")
-                fun glanceCheck(expectedGen: Int) {
-                    if (finished.get() || generation != expectedGen || extractionStarted) return
-                    runCatching {
-                        view.evaluateJavascript(SILENT_GLANCE_JS) { raw ->
-                            if (finished.get() || generation != expectedGen || extractionStarted) return@evaluateJavascript
-                            val g = parseJsonObject(raw)
-                            if (g == null) {
-                                handler.postDelayed({ glanceCheck(expectedGen) }, 600L)
-                                return@evaluateJavascript
-                            }
-                            val href = g.optString("u")
-                            val title = g.optString("t")
-                            val ready = g.optString("r")
-                            val isCf = isGlanceCloudflareChallenge(g)
-                            lastDiag = "status=$httpStatus ready=$ready cf=$isCf title=${title.take(40)} url=${href.take(80)}"
-                            if (title.contains("Attention Required", ignoreCase = true) ||
-                                title.contains("Access denied", ignoreCase = true)
-                            ) {
-                                finish(Result.success(SoloLatinoWebHtmlResponse(403, href, title, "", resolvedUa, null)))
-                                return@evaluateJavascript
-                            }
-                            if (isCf || !href.startsWith("http", ignoreCase = true)) {
-                                cfTicks++
-                                if (cfTicks in listOf(8, 14, 21) && tapsSent < 3 && !promotedInteractive) {
-                                    dispatchTurnstileTap(container, tapsSent++)
+                glanceCheckFn = { expectedGen: Int ->
+                    if (!finished.get() && generation == expectedGen && !extractionStarted) {
+                        runCatching {
+                            view.evaluateJavascript(SILENT_GLANCE_JS) { raw ->
+                                if (finished.get() || generation != expectedGen || extractionStarted) return@evaluateJavascript
+                                val g = parseJsonObject(raw)
+                                if (g == null) {
+                                    handler.postDelayed({ glanceCheckFn(expectedGen) }, 600L)
+                                    return@evaluateJavascript
                                 }
-                                if (cfTicks == 22 && !promotedInteractive && allowInteractivePrompt && canPromoteInteractivePrompt(context)) {
-                                    val dlg = promoteToInteractiveDialog(context, container) {
-                                        finish(Result.failure(IllegalStateException("Verificación cancelada por el usuario")))
-                                    }
-                                    if (dlg != null) {
-                                        promotedInteractive = true
-                                        dialogRef.set(dlg)
-                                        handler.removeCallbacks(timeoutTask)
-                                        handler.postDelayed(timeoutTask, INTERACTIVE_TIMEOUT_MS)
-                                    }
+                                val href = g.optString("u")
+                                val title = g.optString("t")
+                                val ready = g.optString("r")
+                                val isCf = isGlanceCloudflareChallenge(g)
+                                lastDiag = "status=$httpStatus ready=$ready cf=$isCf title=${title.take(40)} url=${href.take(80)}"
+                                if (title.contains("Attention Required", ignoreCase = true) ||
+                                    title.contains("Access denied", ignoreCase = true)
+                                ) {
+                                    finish(Result.success(SoloLatinoWebHtmlResponse(403, href, title, "", resolvedUa, null)))
+                                    return@evaluateJavascript
                                 }
-                                handler.postDelayed({ glanceCheck(expectedGen) }, 600L)
-                                return@evaluateJavascript
+                                if (isCf || !href.startsWith("http", ignoreCase = true)) {
+                                    cfTicks++
+                                    if (cfTicks in listOf(8, 14, 21) && tapsSent < 3 && !promotedInteractive) {
+                                        dispatchTurnstileTap(container, tapsSent++)
+                                    }
+                                    if (cfTicks == 22 && !promotedInteractive && allowInteractivePrompt && canPromoteInteractivePrompt(context)) {
+                                        val dlg = promoteToInteractiveDialog(context, container) {
+                                            finish(Result.failure(IllegalStateException("Verificación cancelada por el usuario")))
+                                        }
+                                        if (dlg != null) {
+                                            promotedInteractive = true
+                                            dialogRef.set(dlg)
+                                            handler.removeCallbacks(timeoutTask)
+                                            handler.postDelayed(timeoutTask, INTERACTIVE_TIMEOUT_MS)
+                                        }
+                                    }
+                                    handler.postDelayed({ glanceCheckFn(expectedGen) }, 600L)
+                                    return@evaluateJavascript
+                                }
+                                if (ready == "loading") {
+                                    handler.postDelayed({ glanceCheckFn(expectedGen) }, 300L)
+                                    return@evaluateJavascript
+                                }
+                                if (!allowedHost(href) && httpStatus == 0) {
+                                    finish(Result.failure(IllegalStateException("Error de red en WebView")))
+                                    return@evaluateJavascript
+                                }
+                                readClearedPageAndFinish(expectedGen)
                             }
-                            if (ready == "loading") {
-                                handler.postDelayed({ glanceCheck(expectedGen) }, 300L)
-                                return@evaluateJavascript
-                            }
-                            if (!allowedHost(href) && httpStatus == 0) {
-                                finish(Result.failure(IllegalStateException("Error de red en WebView")))
-                                return@evaluateJavascript
-                            }
-                            readClearedPageAndFinish(expectedGen)
+                        }.onFailure {
+                            if (!finished.get()) handler.postDelayed({ glanceCheckFn(expectedGen) }, 600L)
                         }
-                    }.onFailure {
-                        if (!finished.get()) handler.postDelayed({ glanceCheck(expectedGen) }, 600L)
                     }
                 }
 
@@ -1080,7 +1082,7 @@ internal object SoloLatinoWebTransport {
                         httpStatus = 200
                         extractionStarted = false
                         val gen = ++generation
-                        handler.postDelayed({ glanceCheck(gen) }, 1600L)
+                        handler.postDelayed({ glanceCheckFn(gen) }, 1600L)
                     }
 
                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
@@ -1102,7 +1104,7 @@ internal object SoloLatinoWebTransport {
 
                     override fun onPageFinished(view: WebView, url: String) {
                         val gen = generation
-                        handler.postDelayed({ glanceCheck(gen) }, 220L)
+                        handler.postDelayed({ glanceCheckFn(gen) }, 220L)
                     }
                 }
                 handler.postDelayed(timeoutTask, WEBVIEW_TIMEOUT_MS)
