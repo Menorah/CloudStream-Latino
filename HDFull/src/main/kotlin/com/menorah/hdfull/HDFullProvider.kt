@@ -207,8 +207,11 @@ class HDFullProvider(
             throw ErrorLoadingException("HDFull pidió verificación antibots. Abre Ajustes (⚙) -> Abrir navegador para renovar tu sesión.")
         }
 
+        val isShowScopedEpisodeQuery = isAjax &&
+            url.endsWith("/a/episodes") &&
+            postForm?.containsKey("show") == true
         val isUnauthorized = HDFullAuthHelper.looksLikeLoginPage(res.code, res.url, res.text) ||
-            (isAjax && url.endsWith("/a/episodes") && res.text.isBlank())
+            (isAjax && url.endsWith("/a/episodes") && !isShowScopedEpisodeQuery && res.text.isBlank())
 
         if (isUnauthorized) {
             clearCaches()
@@ -494,7 +497,7 @@ class HDFullProvider(
 
             HDFullMediaKind.SERIES, HDFullMediaKind.ANIME -> {
                 val tvType = if (detail.kind == HDFullMediaKind.ANIME) TvType.Anime else TvType.TvSeries
-                val loadedEpisodes = fetchAllSeasonEpisodes(detail.seasons, detail.url, base)
+                val loadedEpisodes = fetchAllSeasonEpisodes(detail, base)
                     .ifEmpty { detail.fallbackEpisodes }
 
                 val csEpisodes: List<Episode> = loadedEpisodes.map { ep ->
@@ -511,8 +514,12 @@ class HDFullProvider(
                     })
                 }
 
-                val seasonNamesList = detail.seasons.map { s ->
-                    SeasonData(s.seasonNumber, s.name, s.seasonNumber)
+                val seasonNamesList = if (detail.seasons.isNotEmpty()) {
+                    detail.seasons.map { s -> SeasonData(s.seasonNumber, s.name, s.seasonNumber) }
+                } else {
+                    loadedEpisodes.map { it.season }.distinct().sorted().map { s ->
+                        SeasonData(s, "Temporada $s", s)
+                    }
                 }
 
                 return newTvSeriesLoadResponse(detail.title, detail.url, tvType, csEpisodes) {
@@ -538,40 +545,128 @@ class HDFullProvider(
     }
 
     private suspend fun fetchAllSeasonEpisodes(
-        seasons: List<HDFullSeasonRef>,
-        showUrl: String,
+        detail: HDFullDetailData,
         base: String,
     ): List<HDFullEpisodeRecord> {
-        if (seasons.isEmpty()) return emptyList()
         val uiLang = sessionStore.read().normalizedLanguage()
-        val fetched = coroutineScope {
-            seasons.map { season ->
-                async(Dispatchers.IO) {
-                    seasonGate.withPermit {
-                        runCatching {
-                            val seasonResp = fetchSite(season.url, referer = showUrl)
-                            val (sid, ssid) = HDFullMarkup.parseSeasonContext(seasonResp.text)
-                                ?: return@runCatching emptyList()
-                            val ajaxResp = fetchSite(
-                                url = "$base/a/episodes",
-                                referer = season.url,
-                                postForm = mapOf(
-                                    "action" to "season",
-                                    "start" to "0",
-                                    "limit" to "0",
-                                    "show" to sid,
-                                    "season" to ssid,
-                                ),
-                                isAjax = true,
-                                useCache = true,
-                            )
-                            HDFullMarkup.parseEpisodesJson(ajaxResp.text, base, uiLang)
-                        }.getOrElse { emptyList() }
+        val fallbackPermalink = detail.showPermalink.orEmpty()
+        val fallbackTitle = detail.title
+
+        val collected = mutableListOf<HDFullEpisodeRecord>()
+        val queriedSeasonNumbers = HashSet<Int>()
+
+        if (detail.seasons.isNotEmpty()) {
+            val seasonResults = coroutineScope {
+                detail.seasons.map { season ->
+                    queriedSeasonNumbers.add(season.seasonNumber)
+                    async(Dispatchers.IO) {
+                        seasonGate.withPermit {
+                            runCatching {
+                                val seasonResp = runCatching {
+                                    fetchSite(season.url, referer = detail.url)
+                                }.getOrNull()
+                                val ctx = seasonResp?.text?.let(HDFullMarkup::parseSeasonContext)
+                                val sid = ctx?.first ?: detail.showId ?: return@runCatching emptyList()
+                                val ssid = ctx?.second ?: season.seasonNumber.toString()
+                                val ajaxResp = fetchSite(
+                                    url = "$base/a/episodes",
+                                    referer = season.url,
+                                    postForm = mapOf(
+                                        "action" to "season",
+                                        "start" to "0",
+                                        "limit" to "0",
+                                        "show" to sid,
+                                        "season" to ssid,
+                                    ),
+                                    isAjax = true,
+                                    useCache = true,
+                                )
+                                HDFullMarkup.parseEpisodesJson(
+                                    jsonText = ajaxResp.text,
+                                    baseUrl = base,
+                                    uiLanguage = uiLang,
+                                    fallbackPermalink = fallbackPermalink,
+                                    fallbackShowTitle = fallbackTitle,
+                                    fallbackSeason = season.seasonNumber,
+                                )
+                            }.getOrElse { emptyList() }
+                        }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
+            collected.addAll(seasonResults.flatten())
         }
-        return fetched.flatten()
+
+        // Fallback for single-season / non-standard shows where #season-list has no /temporada-N links
+        // or returned empty from season URLs: query show.js `action=latest` + direct `action=season`!
+        val showId = detail.showId
+        if (collected.isEmpty() && !showId.isNullOrBlank()) {
+            val latestEpisodes = runCatching {
+                val latestResp = fetchSite(
+                    url = "$base/a/episodes",
+                    referer = detail.url,
+                    postForm = mapOf(
+                        "action" to "latest",
+                        "start" to "0",
+                        "limit" to "500",
+                        "elang" to "ALL",
+                        "show" to showId,
+                    ),
+                    isAjax = true,
+                    useCache = true,
+                )
+                HDFullMarkup.parseEpisodesJson(
+                    jsonText = latestResp.text,
+                    baseUrl = base,
+                    uiLanguage = uiLang,
+                    fallbackPermalink = fallbackPermalink,
+                    fallbackShowTitle = fallbackTitle,
+                )
+            }.getOrElse { emptyList() }
+            collected.addAll(latestEpisodes)
+
+            val candidateSeasons = (latestEpisodes.map { it.season } + listOf(1, 0))
+                .distinct()
+                .filter { it !in queriedSeasonNumbers }
+
+            if (candidateSeasons.isNotEmpty()) {
+                val directSeasons = coroutineScope {
+                    candidateSeasons.map { sNum ->
+                        async(Dispatchers.IO) {
+                            seasonGate.withPermit {
+                                runCatching {
+                                    val ajaxResp = fetchSite(
+                                        url = "$base/a/episodes",
+                                        referer = detail.url,
+                                        postForm = mapOf(
+                                            "action" to "season",
+                                            "start" to "0",
+                                            "limit" to "0",
+                                            "show" to showId,
+                                            "season" to sNum.toString(),
+                                        ),
+                                        isAjax = true,
+                                        useCache = true,
+                                    )
+                                    HDFullMarkup.parseEpisodesJson(
+                                        jsonText = ajaxResp.text,
+                                        baseUrl = base,
+                                        uiLanguage = uiLang,
+                                        fallbackPermalink = fallbackPermalink,
+                                        fallbackShowTitle = fallbackTitle,
+                                        fallbackSeason = sNum,
+                                    )
+                                }.getOrElse { emptyList() }
+                            }
+                        }
+                    }.awaitAll()
+                }
+                collected.addAll(directSeasons.flatten())
+            }
+        }
+
+        if (collected.isEmpty()) return emptyList()
+        return collected
             .distinctBy { "${it.season}x${it.episode}" }
             .sortedWith(compareBy({ it.season }, { it.episode }))
     }
