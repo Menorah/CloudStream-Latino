@@ -18,19 +18,26 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import base64, http.cookiejar, json, os, re, subprocess, tarfile, urllib.error, urllib.parse, urllib.request
+          import base64, http.cookiejar, json, os, re, ssl, subprocess, tarfile, traceback, urllib.error, urllib.parse, urllib.request
           from pathlib import Path
 
           UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
           cj = http.cookiejar.CookieJar()
+          ssl_ctx = ssl.create_default_context()
+          ssl_ctx.check_hostname = False
+          ssl_ctx.verify_mode = ssl.CERT_NONE
 
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):
                   return None
 
-          opener_noredir = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj), NoRedirect)
+          opener_noredir = urllib.request.build_opener(
+              urllib.request.HTTPCookieProcessor(cj),
+              NoRedirect,
+              urllib.request.HTTPSHandler(context=ssl_ctx),
+          )
 
-          def fetch(url, referer=None, post_data=None, follow=False):
+          def fetch(url, referer=None, post_data=None):
               hdrs = {'User-Agent': UA, 'Accept-Language': 'es-419,es;q=0.9,en;q=0.8'}
               if referer:
                   hdrs['Referer'] = referer
@@ -40,9 +47,8 @@ jobs:
                   hdrs['Content-Type'] = 'application/x-www-form-urlencoded'
                   hdrs['Origin'] = urllib.parse.urljoin(url, '/').rstrip('/')
               req = urllib.request.Request(url, data=data, headers=hdrs)
-              op = opener_noredir
               try:
-                  with op.open(req, timeout=25) as r:
+                  with opener_noredir.open(req, timeout=12) as r:
                       return r.status, dict(r.headers), r.geturl(), r.read()
               except urllib.error.HTTPError as e:
                   return e.code, dict(e.headers), e.geturl(), e.read()
@@ -50,7 +56,6 @@ jobs:
                   return -1, {}, url, repr(e).encode()
 
           def resolve_via_flow(player_url, page_url):
-              # Full flow: player.php -> goto.php -> POST rd.php
               st1, h1, u1, b1 = fetch(player_url, page_url)
               t1 = b1.decode('utf-8', errors='replace')
               m_goto = re.search(r'href="([^"]*goto\.php[^"]*)"', t1)
@@ -62,7 +67,7 @@ jobs:
               m_act = re.search(r'<form[^>]+action="([^"]+)"', t2)
               m_val = re.search(r'<input[^>]+name="url"[^>]+value="([^"]+)"', t2)
               if not m_val:
-                  return {'err': f'no form url in goto (st={st2})', 'goto_url': goto_url, 't2': t2[:400]}
+                  return {'err': f'no form url in goto (st={st2})', 'goto_url': goto_url}
               rd_url = urllib.parse.urljoin(goto_url, m_act.group(1) if m_act else 'rd.php')
               st3, h3, u3, b3 = fetch(rd_url, goto_url, post_data={'url': m_val.group(1)})
               loc3 = h3.get('Location') or h3.get('location')
@@ -72,11 +77,10 @@ jobs:
                   'rd_url': rd_url,
                   'rd_status': st3,
                   'rd_location': loc3,
-                  'rd_body': b3.decode('utf-8', errors='replace')[:500] if not loc3 else ''
+                  'rd_body': b3.decode('utf-8', errors='replace')[:400] if not loc3 else ''
               }
 
           def resolve_direct_goto(player_url, page_url):
-              # Shortcut test: swap player.php -> goto.php -> POST rd.php
               goto_url = player_url.replace('/ir/player.php', '/ir/goto.php')
               st2, h2, u2, b2 = fetch(goto_url, page_url)
               t2 = b2.decode('utf-8', errors='replace')
@@ -87,16 +91,14 @@ jobs:
               rd_url = urllib.parse.urljoin(goto_url, m_act.group(1) if m_act else 'rd.php')
               st3, h3, u3, b3 = fetch(rd_url, goto_url, post_data={'url': m_val.group(1)})
               loc3 = h3.get('Location') or h3.get('location')
-              return {'direct_rd_status': st3, 'direct_rd_location': loc3, 'direct_rd_body': b3.decode('utf-8', errors='replace')[:300] if not loc3 else ''}
+              return {'direct_rd_status': st3, 'direct_rd_location': loc3}
 
-          # Collect one representative server tab per data-domain across test movies & sitemap pages
           pages = [
               'https://cinehdplus.org/pelicula-283562/el-camino-del-pequeno-guerrero/',
               'https://cinehdplus.org/pelicula-283431/rammstein-live-in-mexico-city/',
               'https://cinehdplus.org/episodio-283423/obi-wan-kenobi-1x6/',
               'https://cinehdplus.org/episodio-283035/el-senor-de-los-anillos-los-anillos-de-poder-3x6/',
           ]
-          # Add recent movies from home + older movies from sitemap28
           _, _, _, hb = fetch('https://cinehdplus.org/')
           pages += list(dict.fromkeys(re.findall(r'https://cinehdplus\.org/pelicula-\d+/[^"\s<>]+/', hb.decode('utf-8', errors='replace'))))[:4]
           _, _, _, smb = fetch('https://cinehdplus.org/movies-sitemap28.xml')
@@ -114,37 +116,37 @@ jobs:
                   if dom not in seen_domain_lang:
                       seen_domain_lang[dom] = (p, attrs)
 
-          print('DOMAINS COLLECTED:', list(seen_domain_lang.keys()))
           results = {}
           for dom, (p, attrs) in seen_domain_lang.items():
-              du = attrs.get('data-url', '')
-              if du.startswith('//'):
-                  du = 'https:' + du
-              full = resolve_via_flow(du, p)
-              shortcut = resolve_direct_goto(du, p)
-              # If we got a target embed URL, probe its HTTP status + title/body snippet (no redirect follow)
-              target = full.get('rd_location') or shortcut.get('direct_rd_location')
-              embed_info = None
-              if target:
-                  est, ehdr, _, eb = fetch(target, full.get('rd_url'))
-                  et = eb.decode('utf-8', errors='replace')
-                  embed_info = {
-                      'status': est,
-                      'loc': ehdr.get('Location') or ehdr.get('location'),
-                      'has_packed': 'eval(function(p,a,c,k,e,d)' in et,
-                      'has_sitekey': 'sitekey' in et,
-                      'has_voe_json': 'type="application/json"' in et,
-                      'has_botlink': 'botlink' in et,
-                      'has_m3u8': '.m3u8' in et,
-                      'snippet': et[:400],
+              try:
+                  du = attrs.get('data-url', '')
+                  if du.startswith('//'):
+                      du = 'https:' + du
+                  full = resolve_via_flow(du, p)
+                  shortcut = resolve_direct_goto(du, p)
+                  target = full.get('rd_location') or shortcut.get('direct_rd_location')
+                  embed_info = None
+                  if target and target.startswith('http'):
+                      est, ehdr, _, eb = fetch(target, full.get('rd_url'))
+                      et = eb.decode('utf-8', errors='replace')
+                      embed_info = {
+                          'status': est,
+                          'loc': ehdr.get('Location') or ehdr.get('location'),
+                          'has_packed': 'eval(function(p,a,c,k,e,d)' in et,
+                          'has_sitekey': 'sitekey' in et,
+                          'has_voe_json': 'type="application/json"' in et,
+                          'has_botlink': 'botlink' in et,
+                          'has_m3u8': '.m3u8' in et,
+                          'snippet': et[:400],
+                      }
+                  results[dom] = {
+                      'lang': attrs.get('data-lang'),
+                      'full': full,
+                      'shortcut': shortcut,
+                      'embed_info': embed_info,
                   }
-              results[dom] = {
-                  'lang': attrs.get('data-lang'),
-                  'full': full,
-                  'shortcut': shortcut,
-                  'embed_info': embed_info,
-              }
-              print(f'DOMAIN {dom}: full={full.get("rd_status")}->{full.get("rd_location")} | shortcut={shortcut.get("direct_rd_status")}->{shortcut.get("direct_rd_location")} | embed={embed_info["status"] if embed_info else None}')
+              except Exception as ex:
+                  results[dom] = {'error': repr(ex), 'tb': traceback.format_exc()}
 
           work = Path('/tmp/rd_probe')
           work.mkdir(parents=True, exist_ok=True)
