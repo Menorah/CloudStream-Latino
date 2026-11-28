@@ -62,8 +62,9 @@ class PeliCineHDProvider(context: Context) : MainAPI() {
         "/category/war-politics/" to "War & Politics",
     )
 
-    private val site = SiteClient.create(context)
-    private val catalogGate = Semaphore(4)
+    private val appContext = context.applicationContext
+    private val site by lazy { SiteClient.create(appContext) }
+    private val catalogGate = Semaphore(8)
 
     private suspend fun fetch(input: String, headers: Map<String, String> = emptyMap()): Document {
         val target = URI("$mainUrl/").resolve(input).toString()
@@ -166,7 +167,7 @@ class PeliCineHDProvider(context: Context) : MainAPI() {
         val remainingSeasons = seasons.filter { it.season !in alreadyLoadedSeasons }
 
         val ajaxEpisodes = if (remainingSeasons.isNotEmpty()) {
-            val permits = Semaphore(4)
+            val permits = Semaphore(6)
             coroutineScope {
                 remainingSeasons.map { season ->
                     async(Dispatchers.IO) {
@@ -242,14 +243,14 @@ class PeliCineHDProvider(context: Context) : MainAPI() {
         val emitted = AtomicBoolean(false)
         val lock = Any()
         val seen = Collections.synchronizedSet(mutableSetOf<String>())
-        val permits = Semaphore(5)
+        val permits = Semaphore(8)
 
-        withTimeoutOrNull(45_000L) {
+        withTimeoutOrNull(35_000L) {
             coroutineScope {
                 options.map { option ->
                     async(Dispatchers.IO) {
                         permits.withPermit {
-                            withTimeoutOrNull(18_000L) {
+                            withTimeoutOrNull(12_000L) {
                                 val resolved = resolveOption(option, doc.location(), subtitleCallback)
                                 for (link in resolved) {
                                     val labeled = labelLink(link, option)

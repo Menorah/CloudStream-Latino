@@ -3,57 +3,323 @@ package com.menorah.pelicinehd
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.net.URI
 import java.net.URLEncoder
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Off-screen WebView transport. Leaves the WebView User-Agent untouched when [userAgent] is null
- * so `Sec-CH-UA` and `navigator.userAgentData` stay consistent during Cloudflare Turnstile checks,
- * or applies an explicit [userAgent] when testing stripped `; wv` mode. Supports GET navigations and
- * same-origin form POSTs (for WordPress `admin-ajax.php`).
+ * Off-screen WebView transport.
+ *
+ * When [reuseResident] is enabled (default in production), once a single WebView solves any
+ * Cloudflare challenge and lands on PeliCineHD, it stays warm so concurrent catalog, search,
+ * detail, AJAX season, and wrapper requests run directly via same-origin `fetch()` inside that
+ * single Chromium session using a zero-polling `@JavascriptInterface` bridge—avoiding repeated
+ * WebView creation, sub-resource downloads, and redundant page navigations.
  */
 internal class BrowserSiteTransport(
     private val context: Context,
     private val userAgent: String? = null,
+    reuseResident: Boolean? = null,
     private val testResponse: ((WebResourceRequest) -> WebResourceResponse?)? = null,
 ) : SiteTransport {
-    private val slots = Semaphore(3)
+    private val reuseResident: Boolean = reuseResident ?: (testResponse == null)
+    private val navigationSlots = Semaphore(3)
+    private val residentMutex = Mutex()
+    private val residentFetchSlots = Semaphore(8)
+    private val handler = Handler(Looper.getMainLooper())
+    private val fetchSeq = AtomicLong(0L)
+    private val pendingFetches = ConcurrentHashMap<String, (String) -> Unit>()
+
+    private data class ResidentSession(val view: WebView, val origin: String)
+
+    @Volatile
+    private var residentSession: ResidentSession? = null
+
+    private val idleDisposeRunnable = Runnable {
+        val session = residentSession ?: return@Runnable
+        residentSession = null
+        destroyViewOnMain(session.view)
+    }
+
+    private inner class FetchBridge {
+        @Suppress("unused")
+        @JavascriptInterface
+        fun onResult(requestId: String, payload: String) {
+            pendingFetches.remove(requestId)?.invoke(payload)
+        }
+    }
 
     override suspend fun get(url: String, headers: Map<String, String>): SiteResponse {
         require(PeliCineHDMarkup.siteUrl(url)) { "URL ajena a PeliCineHD" }
-        return slots.withPermit { load(url, null, headers) }
+        if (!reuseResident) {
+            return navigationSlots.withPermit { loadIsolated(url, null, headers, keepOnSuccess = false).response }
+        }
+        return executeWithResident(url, null, headers)
     }
 
     override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>): SiteResponse {
         require(PeliCineHDMarkup.siteUrl(url)) { "URL ajena a PeliCineHD" }
-        return slots.withPermit { load(url, form, headers) }
+        if (!reuseResident) {
+            return navigationSlots.withPermit { loadIsolated(url, form, headers, keepOnSuccess = false).response }
+        }
+        return executeWithResident(url, form, headers)
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun load(
+    fun close() {
+        handler.removeCallbacks(idleDisposeRunnable)
+        val session = residentSession
+        residentSession = null
+        failPendingFetches()
+        if (session != null) {
+            handler.post { destroyViewOnMain(session.view) }
+        }
+    }
+
+    private fun touchIdleTimer() {
+        if (!reuseResident) return
+        handler.removeCallbacks(idleDisposeRunnable)
+        handler.postDelayed(idleDisposeRunnable, IDLE_DISPOSE_MS)
+    }
+
+    private fun failPendingFetches() {
+        val iterator = pendingFetches.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            iterator.remove()
+            entry.value.invoke("""{"status":0,"url":"","text":""}""")
+        }
+    }
+
+    private fun invalidateResident(expected: ResidentSession?) {
+        if (expected == null) return
+        if (residentSession === expected) {
+            residentSession = null
+            handler.removeCallbacks(idleDisposeRunnable)
+            failPendingFetches()
+            handler.post { destroyViewOnMain(expected.view) }
+        }
+    }
+
+    private suspend fun executeWithResident(
+        url: String,
+        form: Map<String, String>?,
+        headers: Map<String, String>,
+    ): SiteResponse {
+        val warm = residentSession
+        if (warm != null) {
+            val fetched = residentFetchSlots.withPermit {
+                fetchOnResident(warm, url, form, headers)
+            }
+            if (fetched != null) {
+                if (fetched.isSuccessful && !SiteClient.looksLikeChallenge(fetched.text)) {
+                    touchIdleTimer()
+                    return fetched
+                }
+                val isChallengeOrThrottle =
+                    fetched.code in listOf(0, 403, 429, 503) || SiteClient.looksLikeChallenge(fetched.text)
+                if (!isChallengeOrThrottle) {
+                    touchIdleTimer()
+                    return fetched
+                }
+                // For GET, a 403 without challenge HTML could be a CORS fetch refusal while full
+                // navigation works, OR an expired cf_clearance requiring one fresh navigation.
+                if (fetched.code == 403 && form == null && !SiteClient.looksLikeChallenge(fetched.text)) {
+                    val refreshed = refreshResidentAndFetch(warm, url, null, headers)
+                    if (refreshed.isSuccessful && !SiteClient.looksLikeChallenge(refreshed.text)) {
+                        return refreshed
+                    }
+                    if (refreshed.code !in listOf(403, 429, 503)) {
+                        return refreshed
+                    }
+                }
+            }
+            return refreshResidentAndFetch(warm, url, form, headers)
+        }
+
+        // Cold start: coalesce concurrent callers so only ONE WebView initializes and solves Cloudflare.
+        var navigatedResult: SiteResponse? = null
+        val readySession: ResidentSession = residentMutex.withLock {
+            val current = residentSession
+            if (current != null) {
+                current
+            } else {
+                val bootstrapTarget = if (form == null) url else refererOrRoot(url, headers)
+                val outcome = loadIsolated(bootstrapTarget, null, headers, keepOnSuccess = true)
+                val keptView = outcome.keptView
+                if (keptView != null && outcome.response.isSuccessful && !SiteClient.looksLikeChallenge(outcome.response.text)) {
+                    val created = ResidentSession(keptView, originOf(outcome.response.url))
+                    residentSession = created
+                    touchIdleTimer()
+                    if (form == null) {
+                        navigatedResult = outcome.response
+                    }
+                    created
+                } else {
+                    if (keptView != null) {
+                        handler.post { destroyViewOnMain(keptView) }
+                    }
+                    if (form == null) {
+                        return outcome.response
+                    }
+                    throw IllegalStateException("No se pudo iniciar sesión en PeliCineHD para la petición AJAX.")
+                }
+            }
+        }
+
+        navigatedResult?.let { return it }
+
+        val fetched = residentFetchSlots.withPermit {
+            fetchOnResident(readySession, url, form, headers)
+        }
+        if (fetched != null && !SiteClient.looksLikeChallenge(fetched.text) && fetched.code > 0) {
+            touchIdleTimer()
+            return fetched
+        }
+        return navigationSlots.withPermit {
+            loadIsolated(url, form, headers, keepOnSuccess = false).response
+        }
+    }
+
+    private suspend fun refreshResidentAndFetch(
+        stale: ResidentSession,
+        url: String,
+        form: Map<String, String>?,
+        headers: Map<String, String>,
+    ): SiteResponse {
+        var navigatedResult: SiteResponse? = null
+        val activeSession: ResidentSession = residentMutex.withLock {
+            val current = residentSession
+            if (current != null && current !== stale) {
+                current
+            } else {
+                invalidateResident(stale)
+                val bootstrapTarget = if (form == null) url else refererOrRoot(url, headers)
+                val outcome = loadIsolated(bootstrapTarget, null, headers, keepOnSuccess = true)
+                val keptView = outcome.keptView
+                if (keptView != null && outcome.response.isSuccessful && !SiteClient.looksLikeChallenge(outcome.response.text)) {
+                    val created = ResidentSession(keptView, originOf(outcome.response.url))
+                    residentSession = created
+                    touchIdleTimer()
+                    if (form == null) {
+                        navigatedResult = outcome.response
+                    }
+                    created
+                } else {
+                    if (keptView != null) {
+                        handler.post { destroyViewOnMain(keptView) }
+                    }
+                    if (form == null) {
+                        return outcome.response
+                    }
+                    throw IllegalStateException("No se pudo renovar la sesión de PeliCineHD.")
+                }
+            }
+        }
+
+        navigatedResult?.let { return it }
+
+        val fetched = residentFetchSlots.withPermit {
+            fetchOnResident(activeSession, url, form, headers)
+        }
+        if (fetched != null && fetched.code > 0) {
+            touchIdleTimer()
+            return fetched
+        }
+        return navigationSlots.withPermit {
+            loadIsolated(url, form, headers, keepOnSuccess = false).response
+        }
+    }
+
+    private suspend fun fetchOnResident(
+        session: ResidentSession,
         target: String,
         form: Map<String, String>?,
         headers: Map<String, String>,
-    ): SiteResponse = suspendCancellableCoroutine { continuation ->
-        val handler = Handler(Looper.getMainLooper())
+    ): SiteResponse? {
+        val alignedTarget = alignOrigin(session.origin, target)
+        val rawReferer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+        val alignedReferer = rawReferer
+            ?.takeIf { PeliCineHDMarkup.siteUrl(it) }
+            ?.let { alignOrigin(session.origin, it) }
+
+        val requestId = fetchSeq.incrementAndGet().toString()
+        val deferred = CompletableDeferred<String>()
+        pendingFetches[requestId] = { payload -> deferred.complete(payload) }
+
+        val script = buildFetchScript(
+            target = alignedTarget,
+            form = form,
+            sameOriginReferrer = alignedReferer,
+            bridgeId = requestId,
+            globalFallbackVar = null,
+        )
+
+        try {
+            handler.post {
+                if (residentSession !== session) {
+                    pendingFetches.remove(requestId)?.invoke("""{"status":0,"url":"","text":""}""")
+                    return@post
+                }
+                session.view.evaluateJavascript(script, null)
+            }
+
+            val rawJson = withTimeoutOrNull(RESIDENT_FETCH_TIMEOUT_MS) {
+                deferred.await()
+            } ?: return null
+
+            val data = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+            val resultUrl = data.optString("url").ifBlank { alignedTarget }
+            if (!PeliCineHDMarkup.siteUrl(resultUrl)) {
+                return null
+            }
+            val text = data.optString("text")
+            if (text.length > MAX_BODY_CHARS) {
+                throw IllegalStateException("La respuesta de PeliCineHD es demasiado grande.")
+            }
+            val code = data.optInt("status", 0)
+            if (code <= 0) return null
+            val finalCode = if (SiteClient.looksLikeChallenge(text) && code in 200..299) 403 else code
+            return SiteResponse(finalCode, resultUrl, text)
+        } finally {
+            pendingFetches.remove(requestId)
+        }
+    }
+
+    private data class LoadOutcome(val response: SiteResponse, val keptView: WebView?)
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun loadIsolated(
+        target: String,
+        form: Map<String, String>?,
+        headers: Map<String, String>,
+        keepOnSuccess: Boolean,
+    ): LoadOutcome = suspendCancellableCoroutine { continuation ->
         val finished = AtomicBoolean(false)
         var webView: WebView? = null
         var status = 200
@@ -63,17 +329,30 @@ internal class BrowserSiteTransport(
         var navigatedPageUrl: String? = null
         var navigatedPageText: String? = null
         val isAjaxOrPost = form != null || URI(target).path.orEmpty().contains("/wp-admin/admin-ajax.php")
-        val referer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value
-        val base = referer?.takeIf { PeliCineHDMarkup.siteUrl(it) && URI(it).host.equals(URI(target).host, true) }
-            ?: URI(target).let { "${it.scheme}://${it.host}/" }
+        val base = refererOrRoot(target, headers)
+        val fallbackBridgeId = "iso_${fetchSeq.incrementAndGet()}"
+        val globalResultVar = "__pelicineResult_${fallbackBridgeId}"
 
-        fun finish(result: Result<SiteResponse>?) {
+        lateinit var poll: Runnable
+
+        fun finish(result: Result<LoadOutcome>?, keepView: Boolean = false) {
             if (!finished.compareAndSet(false, true)) return
-            handler.post {
-                runCatching { CookieManager.getInstance().flush() }
-                webView?.stopLoading()
-                webView?.destroy()
+            pendingFetches.remove(fallbackBridgeId)
+            val kept = if (keepView && result?.isSuccess == true) webView else null
+            if (kept == null) {
+                val toDestroy = webView
                 webView = null
+                handler.post {
+                    handler.removeCallbacks(poll)
+                    runCatching { CookieManager.getInstance().flush() }
+                    destroyViewOnMain(toDestroy)
+                }
+            } else {
+                webView = null
+                handler.post {
+                    handler.removeCallbacks(poll)
+                    runCatching { CookieManager.getInstance().flush() }
+                }
             }
             if (result != null && continuation.isActive) {
                 result.fold(
@@ -81,13 +360,6 @@ internal class BrowserSiteTransport(
                     onFailure = { continuation.resumeWithException(it) },
                 )
             }
-        }
-
-        fun parseValue(raw: String?): JSONObject? = try {
-            val string = JSONTokener(raw ?: "null").nextValue() as? String ?: return null
-            JSONObject(string)
-        } catch (_: Exception) {
-            null
         }
 
         fun completeFetch(data: JSONObject, defaultStatus: Int) {
@@ -104,30 +376,38 @@ internal class BrowserSiteTransport(
             }
             if (SiteClient.looksLikeChallenge(text)) {
                 sawChallenge = true
-                finish(Result.success(SiteResponse(if (code in 200..299) 403 else code, resultUrl, text)))
+                finish(Result.success(LoadOutcome(SiteResponse(if (code in 200..299) 403 else code, resultUrl, text), null)))
                 return
             }
-            // If full browser navigation already rendered genuine PeliCineHD content while same-origin
-            // fetch() (Sec-Fetch-Mode: cors) was challenged/refused, keep the navigated DOM.
             val navText = navigatedPageText
             val navUrl = navigatedPageUrl
             if (!isAjaxOrPost && form == null && code !in 200..299 &&
                 navText != null && navUrl != null && looksLikeSiteContent(navText)
             ) {
-                finish(Result.success(SiteResponse(200, navUrl, navText)))
+                val res = SiteResponse(200, navUrl, navText)
+                finish(Result.success(LoadOutcome(res, if (keepOnSuccess) webView else null)), keepView = keepOnSuccess)
                 return
             }
-            finish(Result.success(SiteResponse(code, resultUrl, text)))
+            val res = SiteResponse(code, resultUrl, text)
+            val canKeep = keepOnSuccess && res.isSuccessful
+            finish(Result.success(LoadOutcome(res, if (canKeep) webView else null)), keepView = canKeep)
         }
 
-        lateinit var poll: Runnable
+        pendingFetches[fallbackBridgeId] = { raw ->
+            if (!finished.get()) {
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                if (obj != null) completeFetch(obj, 0)
+            }
+        }
+
+        val quotedGlobalResultVar = JSONObject.quote(globalResultVar)
         poll = Runnable {
             if (finished.get()) return@Runnable
             val view = webView ?: return@Runnable
-            view.evaluateJavascript("window.__pelicineResult || null") { raw ->
+            view.evaluateJavascript("window[$quotedGlobalResultVar] || null") { raw ->
                 if (finished.get()) return@evaluateJavascript
-                val result = parseValue(raw)
-                if (result != null) completeFetch(result, 0) else handler.postDelayed(poll, 250L)
+                val result = parseEvalJson(raw)
+                if (result != null) completeFetch(result, 0) else handler.postDelayed(poll, FETCH_FALLBACK_POLL_MS)
             }
         }
         val timeout = Runnable {
@@ -138,7 +418,7 @@ internal class BrowserSiteTransport(
             }
             finish(Result.failure(IllegalStateException(message)))
         }
-        continuation.invokeOnCancellation { finish(null) }
+        continuation.invokeOnCancellation { finish(null, keepView = false) }
 
         handler.post {
             if (finished.get()) return@post
@@ -158,6 +438,7 @@ internal class BrowserSiteTransport(
                 if (!userAgent.isNullOrBlank()) {
                     view.settings.userAgentString = userAgent
                 }
+                view.addJavascriptInterface(FetchBridge(), "__pelicineBridge")
                 // Give Cloudflare/Turnstile a non-zero mobile viewport instead of a 0x0 detached WebView.
                 view.measure(
                     View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
@@ -175,10 +456,16 @@ internal class BrowserSiteTransport(
                         if (scheme in listOf("blob", "data", "about")) {
                             return testResponse?.invoke(request)
                         }
-                        val allowed = PeliCineHDMarkup.siteUrl(uri.toString()) ||
-                            (scheme == "https" && isAllowedChallengeHost(host))
-                        return if (allowed) testResponse?.invoke(request)
-                        else WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        val urlStr = uri.toString()
+                        val isSite = PeliCineHDMarkup.siteUrl(urlStr)
+                        val allowed = isSite || (scheme == "https" && isAllowedChallengeHost(host))
+                        if (!allowed) {
+                            return EMPTY_INTERCEPT_RESPONSE()
+                        }
+                        if (!request.isForMainFrame && isSite && isSkippableSiteAsset(uri.path)) {
+                            return EMPTY_INTERCEPT_RESPONSE()
+                        }
+                        return testResponse?.invoke(request)
                     }
 
                     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -197,6 +484,15 @@ internal class BrowserSiteTransport(
                         if (request.isForMainFrame) status = 0
                     }
 
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
+                        if (residentSession?.view === view) {
+                            residentSession = null
+                            failPendingFetches()
+                        }
+                        finish(Result.failure(IllegalStateException("El navegador integrado se cerró inesperadamente.")))
+                        return true
+                    }
+
                     override fun onPageFinished(view: WebView, url: String) {
                         checkReady(view, url, generation)
                     }
@@ -206,8 +502,8 @@ internal class BrowserSiteTransport(
                         val inspect = "JSON.stringify({url:location.href,ready:document.readyState,text:document.documentElement.outerHTML.slice(0,${MAX_BODY_CHARS + 1})})"
                         view.evaluateJavascript(inspect) { raw ->
                             if (finished.get() || generation != currentGeneration) return@evaluateJavascript
-                            val page = parseValue(raw) ?: run {
-                                handler.postDelayed({ checkReady(view, url, currentGeneration) }, 200L)
+                            val page = parseEvalJson(raw) ?: run {
+                                handler.postDelayed({ checkReady(view, url, currentGeneration) }, READY_POLL_MS)
                                 return@evaluateJavascript
                             }
                             val pageUrl = page.optString("url").ifBlank { url }
@@ -215,7 +511,7 @@ internal class BrowserSiteTransport(
                             val readyState = page.optString("ready")
                             if (SiteClient.looksLikeChallenge(pageText)) {
                                 sawChallenge = true
-                                handler.postDelayed({ checkReady(view, url, currentGeneration) }, 300L)
+                                handler.postDelayed({ checkReady(view, url, currentGeneration) }, CHALLENGE_POLL_MS)
                                 return@evaluateJavascript
                             }
                             if (pageText.length > MAX_BODY_CHARS) {
@@ -230,37 +526,48 @@ internal class BrowserSiteTransport(
                                 finish(Result.failure(IllegalStateException("PeliCineHD redirigió fuera del sitio.")))
                                 return@evaluateJavascript
                             }
-                            if (!isAjaxOrPost && form == null && readyState != "complete") {
-                                handler.postDelayed({ checkReady(view, url, currentGeneration) }, 200L)
+
+                            val hasRealContent = looksLikeSiteContent(pageText)
+                            if (!isAjaxOrPost && form == null && !hasRealContent && readyState != "complete") {
+                                handler.postDelayed({ checkReady(view, url, currentGeneration) }, READY_POLL_MS)
                                 return@evaluateJavascript
                             }
+
+                            val sameOrigin = URI(pageUrl).host.equals(URI(target).host, true)
+                            if (!isAjaxOrPost && form == null && hasRealContent && (status in 200..299 || sawChallenge)) {
+                                handler.removeCallbacks(timeout)
+                                val res = SiteResponse(200, pageUrl, pageText)
+                                finish(Result.success(LoadOutcome(res, if (keepOnSuccess) view else null)), keepView = keepOnSuccess)
+                                return@evaluateJavascript
+                            }
+
+                            if (!isAjaxOrPost && form == null && status !in 200..299 && !hasRealContent) {
+                                handler.removeCallbacks(timeout)
+                                val res = SiteResponse(status, pageUrl, pageText)
+                                finish(Result.success(LoadOutcome(res, null)), keepView = false)
+                                return@evaluateJavascript
+                            }
+
                             if (!fetchStarted) {
-                                val sameOrigin = URI(pageUrl).host.equals(URI(target).host, true)
                                 if (isAjaxOrPost && !sameOrigin) {
                                     finish(Result.failure(IllegalStateException("El navegador fue redirigido fuera del catálogo.")))
                                     return@evaluateJavascript
                                 }
-                                if (!isAjaxOrPost && form == null && !SiteClient.looksLikeChallenge(pageText)) {
+                                if (!isAjaxOrPost && form == null) {
                                     navigatedPageUrl = pageUrl
                                     navigatedPageText = pageText
                                 }
-                                // A WebView's page callbacks do not always expose HTTP error codes (e.g. 403).
-                                // Verify the status via same-origin fetch() while preserving validated navigated HTML
-                                // if only CORS fetch() was refused.
                                 fetchStarted = true
                                 val fetchTarget = if (sameOrigin || isAjaxOrPost) target else pageUrl
-                                val quotedTarget = JSONObject.quote(fetchTarget)
-                                val fetchScript = if (form != null) {
-                                    val encodedBody = form.entries.joinToString("&") { (k, v) ->
-                                        "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
-                                    }
-                                    val quotedBody = JSONObject.quote(encodedBody)
-                                    """window.__pelicineResult=null; fetch($quotedTarget,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8','X-Requested-With':'XMLHttpRequest'},body:$quotedBody}).then(async r=>{let t=await r.text();window.__pelicineResult=JSON.stringify({status:r.status,url:r.url,text:t.slice(0,${MAX_BODY_CHARS + 1})});}).catch(()=>{window.__pelicineResult=JSON.stringify({status:0,url:location.href,text:''});});"""
-                                } else {
-                                    """window.__pelicineResult=null; fetch($quotedTarget,{credentials:'same-origin'}).then(async r=>{let t=await r.text();window.__pelicineResult=JSON.stringify({status:r.status,url:r.url,text:t.slice(0,${MAX_BODY_CHARS + 1})});}).catch(()=>{window.__pelicineResult=JSON.stringify({status:0,url:location.href,text:''});});"""
-                                }
+                                val fetchScript = buildFetchScript(
+                                    target = fetchTarget,
+                                    form = form,
+                                    sameOriginReferrer = null,
+                                    bridgeId = fallbackBridgeId,
+                                    globalFallbackVar = globalResultVar,
+                                )
                                 view.evaluateJavascript(fetchScript, null)
-                                handler.postDelayed(poll, 250L)
+                                handler.postDelayed(poll, FETCH_FALLBACK_POLL_MS)
                             }
                         }
                     }
@@ -273,9 +580,93 @@ internal class BrowserSiteTransport(
         }
     }
 
+    private fun buildFetchScript(
+        target: String,
+        form: Map<String, String>?,
+        sameOriginReferrer: String?,
+        bridgeId: String,
+        globalFallbackVar: String?,
+    ): String {
+        val quotedTarget = JSONObject.quote(target)
+        val quotedId = JSONObject.quote(bridgeId)
+        val quotedGlobal = globalFallbackVar?.let { JSONObject.quote(it) }
+        val optionsParts = mutableListOf("credentials:'same-origin'")
+        if (!sameOriginReferrer.isNullOrBlank()) {
+            optionsParts += "referrer:${JSONObject.quote(sameOriginReferrer)}"
+        }
+        if (form != null) {
+            val encodedBody = form.entries.joinToString("&") { (k, v) ->
+                "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+            }
+            optionsParts += "method:'POST'"
+            optionsParts += "headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8','X-Requested-With':'XMLHttpRequest'}"
+            optionsParts += "body:${JSONObject.quote(encodedBody)}"
+        }
+        val opts = "{${optionsParts.joinToString(",")}}"
+        val assignGlobal = if (quotedGlobal != null) "window[$quotedGlobal]=p;" else ""
+        val initGlobal = if (quotedGlobal != null) "window[$quotedGlobal]=null;" else ""
+        return """(function(){$initGlobal
+function deliver(p){$assignGlobal if(window.__pelicineBridge&&window.__pelicineBridge.onResult){window.__pelicineBridge.onResult($quotedId,p);}}
+fetch($quotedTarget,$opts).then(async function(r){var t=await r.text();deliver(JSON.stringify({status:r.status,url:r.url||$quotedTarget,text:t.slice(0,${MAX_BODY_CHARS + 1})}));}).catch(function(){deliver(JSON.stringify({status:0,url:location.href,text:''}));});
+})();"""
+    }
+
+    private fun destroyViewOnMain(view: WebView?) {
+        if (view == null) return
+        runCatching {
+            view.stopLoading()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB) {
+                view.removeJavascriptInterface("__pelicineBridge")
+            }
+            view.destroy()
+        }
+    }
+
+    private fun refererOrRoot(target: String, headers: Map<String, String>): String {
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+        return referer?.takeIf { PeliCineHDMarkup.siteUrl(it) && URI(it).host.equals(URI(target).host, true) }
+            ?: URI(target).let { "${it.scheme}://${it.host}/" }
+    }
+
+    private fun originOf(url: String): String =
+        URI(url).let { "${it.scheme}://${it.authority}" }
+
+    private fun alignOrigin(origin: String, url: String): String = runCatching {
+        val u = URI(url)
+        val o = URI(origin)
+        if (u.host.equals(o.host, true) && u.scheme.equals(o.scheme, true)) {
+            url
+        } else {
+            val pathAndQuery = buildString {
+                append(u.rawPath?.ifEmpty { "/" } ?: "/")
+                if (!u.rawQuery.isNullOrEmpty()) {
+                    append('?').append(u.rawQuery)
+                }
+            }
+            "$origin$pathAndQuery"
+        }
+    }.getOrDefault(url)
+
+    private fun parseEvalJson(raw: String?): JSONObject? = try {
+        val string = org.json.JSONTokener(raw ?: "null").nextValue() as? String ?: return null
+        JSONObject(string)
+    } catch (_: Exception) {
+        null
+    }
+
     companion object {
-        private const val WEBVIEW_MILLIS = 30_000L
+        private const val WEBVIEW_MILLIS = 15_000L
+        private const val RESIDENT_FETCH_TIMEOUT_MS = 12_000L
+        private const val IDLE_DISPOSE_MS = 180_000L
+        private const val READY_POLL_MS = 60L
+        private const val CHALLENGE_POLL_MS = 100L
+        private const val FETCH_FALLBACK_POLL_MS = 120L
         private const val MAX_BODY_CHARS = 2_000_000
+
+        private val SKIPPABLE_ASSET_EXT = Regex(
+            """\.(?:jpe?g|png|webp|gif|avif|ico|svg|woff2?|ttf|otf|eot|mp4|webm|mp3)(?:$|[?#])""",
+            RegexOption.IGNORE_CASE
+        )
 
         private val CHALLENGE_HOSTS = listOf(
             "challenges.cloudflare.com",
@@ -284,6 +675,12 @@ internal class BrowserSiteTransport(
             "cdnjs.cloudflare.com",
             "hcaptcha.com",
         )
+
+        private fun EMPTY_INTERCEPT_RESPONSE(): WebResourceResponse =
+            WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+        internal fun isSkippableSiteAsset(path: String?): Boolean =
+            !path.isNullOrBlank() && SKIPPABLE_ASSET_EXT.containsMatchIn(path)
 
         internal fun isAllowedChallengeHost(host: String): Boolean =
             CHALLENGE_HOSTS.any { host == it || host.endsWith(".$it") }

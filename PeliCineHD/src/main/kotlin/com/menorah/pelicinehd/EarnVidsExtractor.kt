@@ -220,7 +220,7 @@ open class EarnVidsHlsExtractor : ExtractorApi() {
         ): Boolean {
             val target = EarnVidsParser.normalizeEmbedUrl(url)
             val headers = mapOf("User-Agent" to SiteClient.FALLBACK_CHROME_UA)
-            val response = app.get(target, referer = referer, headers = headers, timeout = 15)
+            val response = app.get(target, referer = referer, headers = headers, timeout = 10)
             if (!response.isSuccessful) return false
             return extractFromHtml(response.text, response.url, sourceName, subtitleCallback, callback)
         }
