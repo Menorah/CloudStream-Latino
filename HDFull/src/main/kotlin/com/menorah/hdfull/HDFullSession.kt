@@ -13,7 +13,7 @@ data class HDFullSessionData(
     val baseUrl: String = HDFullAuthHelper.DEFAULT_MAIN_URL,
     val verifiedAtMs: Long = 0L,
 ) {
-    fun cookieMap(): Map<String, String> = HDFullAuthHelper.parseCookieHeader(cookieHeader)
+    fun cookieMap(): LinkedHashMap<String, String> = HDFullAuthHelper.parseCookieHeader(cookieHeader)
 
     fun hasPhpSession(): Boolean =
         cookieMap().keys.any { it.equals("PHPSESSID", ignoreCase = true) }

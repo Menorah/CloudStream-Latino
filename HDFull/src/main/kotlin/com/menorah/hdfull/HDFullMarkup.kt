@@ -232,13 +232,13 @@ internal object HDFullMarkup {
         val text = ratingEl.text().trim()
         // Format is e.g. "47" (from `4<b class="dec">7</b>`) or "4.7" or "2x01" (for episodes!)
         if (text.contains("x", ignoreCase = true)) return null
-        val normalized = if ('.' in text) {
+        val normalized: Double = (if ('.' in text) {
             text.toDoubleOrNull()
         } else if (text.length == 2 && text.all { it.isDigit() }) {
             "${text[0]}.${text[1]}".toDoubleOrNull()
         } else {
             text.toDoubleOrNull()
-        } ?: return null
+        }) ?: return null
         return if (normalized in 0.0..5.0) (normalized * 2.0) else normalized.coerceIn(0.0, 10.0)
     }
 

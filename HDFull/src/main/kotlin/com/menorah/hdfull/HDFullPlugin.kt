@@ -1,11 +1,11 @@
 package com.menorah.hdfull
 
 import android.content.Context
-import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
+import com.lagradost.cloudstream3.plugins.Plugin
 
 @CloudstreamPlugin
-class HDFullPlugin : BasePlugin() {
+class HDFullPlugin : Plugin() {
     override fun load(context: Context) {
         val sessionStore = AndroidHDFullSessionStore(context)
         val provider = HDFullProvider(context, sessionStore)
