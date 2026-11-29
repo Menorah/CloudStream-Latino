@@ -103,7 +103,13 @@ internal object PelishaxProMarkup {
     private val PAGE_PARAM_REGEX = Regex("""(?:[?&])page=(\d+)""")
     private val PROXIMO_TYPE_REGEX = Regex("""const\s+CURRENT_TYPE\s*=\s*["']([^"']+)["']""")
     private val PROXIMO_SHOWS_REGEX = Regex("""(?s)const\s+shows\s*=\s*(\[.*?\])\s*;""")
+    private val OKRU_VIDEO_PATH_REGEX = Regex("""ok\.ru/video/(\d+)""", RegexOption.IGNORE_CASE)
     private val TARGET_PREFIX = "pelishax_target:"
+
+    fun normalizeOkRuEmbedUrl(url: String): String {
+        val match = OKRU_VIDEO_PATH_REGEX.find(url) ?: return url
+        return "https://ok.ru/videoembed/${match.groupValues[1]}"
+    }
 
     fun hostBaseUrl(url: String, fallback: String = MAIN_URL): String {
         val uri = runCatching { URI(url) }.getOrNull() ?: return fallback

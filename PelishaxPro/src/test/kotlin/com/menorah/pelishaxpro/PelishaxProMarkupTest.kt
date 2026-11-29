@@ -274,8 +274,8 @@ class PelishaxProMarkupTest {
         val encrypted = PelishaxVsembedCrypto.encryptHex("8q5dv", "vsembed.com")
         assertEquals("8q5dv", PelishaxVsembedCrypto.decryptHex(encrypted, "vsembed.com"))
 
-        assertEquals("https://ok.ru/videoembed/447207705330", PelishaxOkRuExtractor.normalizeEmbedUrl("https://ok.ru/video/447207705330"))
-        assertEquals("https://ok.ru/videoembed/447207705330", PelishaxOkRuExtractor.normalizeEmbedUrl("https://ok.ru/videoembed/447207705330"))
+        assertEquals("https://ok.ru/videoembed/447207705330", PelishaxProMarkup.normalizeOkRuEmbedUrl("https://ok.ru/video/447207705330"))
+        assertEquals("https://ok.ru/videoembed/447207705330", PelishaxProMarkup.normalizeOkRuEmbedUrl("https://ok.ru/videoembed/447207705330"))
 
         val sol = PelishaxBysePow.solveBlocking("test-nonce", 6)
         assertNotNull(sol)
@@ -308,7 +308,7 @@ class PelishaxProMarkupTest {
         assertEquals("https://pelishaxpro.com/movies/5084", decoded.pageUrl)
         assertEquals(1, decoded.servers.size)
 
-        assertTrue(PelishaxHlsHelper.hasDemuxedAudio("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\""))
-        assertEquals(1080, PelishaxHlsHelper.parseMaxResolutionHeight("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1920x1080\nv.m3u8"))
+        assertTrue(PelishaxHlsParser.hasDemuxedAudio("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a1\""))
+        assertEquals(1080, PelishaxHlsParser.parseMaxResolutionHeight("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1920x1080\nv.m3u8"))
     }
 }

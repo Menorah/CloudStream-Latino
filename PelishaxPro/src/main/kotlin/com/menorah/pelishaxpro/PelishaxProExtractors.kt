@@ -68,7 +68,7 @@ internal object PelishaxHttpDefaults {
     }
 }
 
-internal object PelishaxHlsHelper {
+internal object PelishaxHlsParser {
     private val DEMUXED_AUDIO_REGEX = Regex("""#EXT-X-MEDIA:[^\n]*TYPE=AUDIO""", RegexOption.IGNORE_CASE)
     private val RESOLUTION_HEIGHT_REGEX = Regex("""RESOLUTION=\d+x(\d+)""", RegexOption.IGNORE_CASE)
 
@@ -78,7 +78,9 @@ internal object PelishaxHlsHelper {
         RESOLUTION_HEIGHT_REGEX.findAll(playlistText)
             .mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }
             .maxOrNull()
+}
 
+internal object PelishaxHlsHelper {
     suspend fun emitHlsSafely(
         sourceName: String,
         displayName: String,
@@ -97,8 +99,8 @@ internal object PelishaxHlsHelper {
         }
 
         if (!playlistText.isNullOrBlank() && playlistText.contains("#EXTM3U")) {
-            val maxHeight = parseMaxResolutionHeight(playlistText) ?: fallbackQuality
-            if (hasDemuxedAudio(playlistText)) {
+            val maxHeight = PelishaxHlsParser.parseMaxResolutionHeight(playlistText) ?: fallbackQuality
+            if (PelishaxHlsParser.hasDemuxedAudio(playlistText)) {
                 callback(
                     newExtractorLink(sourceName, displayName, masterUrl, ExtractorLinkType.M3U8) {
                         this.referer = referer
@@ -1614,13 +1616,7 @@ open class PelishaxOkRuExtractor : ExtractorApi() {
     override val requiresReferer = true
 
     companion object {
-        private val VIDEO_PATH_REGEX = Regex("""ok\.ru/video/(\d+)""", RegexOption.IGNORE_CASE)
-
-        fun normalizeEmbedUrl(url: String): String {
-            val match = VIDEO_PATH_REGEX.find(url) ?: return url
-            val id = match.groupValues[1]
-            return "https://ok.ru/videoembed/$id"
-        }
+        fun normalizeEmbedUrl(url: String): String = PelishaxProMarkup.normalizeOkRuEmbedUrl(url)
 
         fun qualityWeight(label: String): Int = when (label.lowercase(Locale.ROOT)) {
             "ultra", "2160p", "4k" -> Qualities.P2160.value
