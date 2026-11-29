@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong
 class GnulaHDProvider : MainAPI() {
     override var mainUrl = GnulaHDMarkup.MAIN_URL
     override var name = "GnulaHD"
-    override var lang = "es-419"
+    override var lang = "mx"
     override val hasMainPage = true
     override val hasQuickSearch = true
     override val supportedTypes = setOf(

@@ -1,5 +1,4 @@
-version = 2
-
+version = 3
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
@@ -12,7 +11,7 @@ cloudstream {
     authors = listOf("Menorah")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")
-    language = "es-419"
+    language = "mx"
     iconUrl = "https://cuevana3v.pro/favicon/apple-touch-favicon.png"
 }
 
