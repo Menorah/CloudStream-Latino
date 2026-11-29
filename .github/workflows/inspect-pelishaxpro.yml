@@ -1,0 +1,137 @@
+name: Download PelishaxPro ZIP
+on:
+  push:
+    branches: ['arena/**']
+    paths: ['.github/workflows/inspect-pelishaxpro.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  download_zip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download pelishaxpro.com.zip and stage via Git blobs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, http.cookiejar, io, json, os, re, ssl, subprocess, urllib.error, urllib.request, zipfile
+          from pathlib import Path
+
+          UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          cj = http.cookiejar.CookieJar()
+          ssl_ctx = ssl.create_default_context()
+          ssl_ctx.check_hostname = False
+          ssl_ctx.verify_mode = ssl.CERT_NONE
+          opener = urllib.request.build_opener(
+              urllib.request.HTTPCookieProcessor(cj),
+              urllib.request.HTTPSHandler(context=ssl_ctx),
+          )
+
+          def fetch(url, headers=None, data=None, timeout=60):
+              hdrs = {'User-Agent': UA}
+              if headers:
+                  hdrs.update(headers)
+              req = urllib.request.Request(url, data=data, headers=hdrs)
+              try:
+                  with opener.open(req, timeout=timeout) as r:
+                      return r.status, r.geturl(), dict(r.headers), r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.geturl(), dict(e.headers), e.read()
+              except Exception as e:
+                  return -1, url, {}, repr(e).encode('utf-8')
+
+          zip_bytes = None
+          source_used = None
+
+          # 1) Try tmpfiles.org direct link and fresh landing resolution
+          candidates = [
+              'https://tmpfiles.org/dl/1795972734.3f9e356598e8182a/wQA3YlAo1gIt/pelishaxpro.com.zip',
+          ]
+          landing = 'https://tmpfiles.org/wQA3YlAo1gIt/pelishaxpro.com.zip'
+          st, fin, hdrs, body = fetch(landing, timeout=30)
+          print(f'tmpfiles landing: status={st} len={len(body)}')
+          if body[:4] == b'PK\x03\x04':
+              zip_bytes = body
+              source_used = landing
+          else:
+              html = body.decode('utf-8', 'replace')
+              for m in re.findall(r'https?://tmpfiles\.org/dl/[^"\'\s<>]+', html):
+                  if m not in candidates:
+                      candidates.append(m)
+              for m in re.findall(r'href=["\'](/dl/[^"\']+)["\']', html):
+                  u = 'https://tmpfiles.org' + m
+                  if u not in candidates:
+                      candidates.append(u)
+              for cand in candidates:
+                  st2, fin2, hdrs2, body2 = fetch(cand, headers={'Referer': landing}, timeout=120)
+                  print(f'tmpfiles cand {cand}: status={st2} len={len(body2)} magic={body2[:4].hex()}')
+                  if body2[:4] == b'PK\x03\x04':
+                      zip_bytes = body2
+                      source_used = cand
+                      break
+
+          # 2) Fallback to gofile.io if tmpfiles failed
+          if zip_bytes is None:
+              st_acc, _, _, body_acc = fetch('https://api.gofile.io/accounts', data=b'{}', headers={'Content-Type': 'application/json'})
+              acc = json.loads(body_acc.decode('utf-8', 'replace'))
+              token = acc.get('data', {}).get('token', '')
+              st_gf, _, _, body_gf = fetch(
+                  'https://api.gofile.io/contents/5ZYN04Qu?wt=4fd6sg89d7s6',
+                  headers={'Authorization': f'Bearer {token}'} if token else None,
+              )
+              gf = json.loads(body_gf.decode('utf-8', 'replace'))
+              print(f'gofile api: status={st_gf} status_field={gf.get("status")}')
+              for child in gf.get('data', {}).get('children', {}).values():
+                  dl = child.get('link')
+                  if dl:
+                      st_d, fin_d, hdrs_d, body_d = fetch(
+                          dl,
+                          headers={'Cookie': f'accountToken={token}', 'Referer': 'https://gofile.io/'},
+                          timeout=120,
+                      )
+                      print(f'gofile dl {dl}: status={st_d} len={len(body_d)} magic={body_d[:4].hex()}')
+                      if body_d[:4] == b'PK\x03\x04':
+                          zip_bytes = body_d
+                          source_used = dl
+                          break
+
+          if not zip_bytes:
+              raise SystemExit('ERROR: Could not download pelishaxpro.com.zip from tmpfiles.org or gofile.io')
+
+          with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+              entries = zf.infolist()
+              bad = zf.testzip()
+              if bad is not None:
+                  raise SystemExit(f'ERROR: Corrupt zip entry {bad}')
+          sha256 = hashlib.sha256(zip_bytes).hexdigest()
+          print(f'Downloaded {len(zip_bytes)} bytes ({len(entries)} entries) sha256={sha256} from {source_used}')
+
+          CHUNK = 8_000_000
+          chunks = [zip_bytes[i:i+CHUNK] for i in range(0, len(zip_bytes), CHUNK)]
+          shas = []
+          for idx, ch in enumerate(chunks):
+              payload_path = Path(f'/tmp/zip_chunk_{idx}.json')
+              payload_path.write_text(json.dumps({
+                  'content': base64.b64encode(ch).decode('ascii'),
+                  'encoding': 'base64',
+              }))
+              out = subprocess.check_output(
+                  ['gh', 'api', '--method', 'POST', f'/repos/{os.environ["REPO"]}/git/blobs', '--input', str(payload_path)],
+                  text=True,
+              )
+              sha = json.loads(out)['sha']
+              shas.append(sha)
+              print(f'CHUNK_{idx}: sha={sha} bytes={len(ch)}')
+
+          print('::notice::ZIP_TRANSFER=' + json.dumps({
+              'source': source_used,
+              'size': len(zip_bytes),
+              'entries': len(entries),
+              'sha256': sha256,
+              'chunks': shas,
+          }))
+          PY
