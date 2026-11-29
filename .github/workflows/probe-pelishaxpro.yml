@@ -159,10 +159,11 @@ jobs:
 
           ls -lh /tmp/probe.json
           python3 - <<'PY'
-          import base64, json, subprocess
+          import base64, json, os, subprocess
           data = open("/tmp/probe.json", "rb").read()
           payload = json.dumps({"content": base64.b64encode(data).decode(), "encoding": "base64"})
-          r = subprocess.run(["gh", "api", f"repos/${{GITHUB_REPOSITORY}}/git/blobs", "--input", "-"], input=payload.encode(), capture_output=True, text=True, check=True)
+          repo = os.environ["GITHUB_REPOSITORY"]
+          r = subprocess.run(["gh", "api", f"repos/{repo}/git/blobs", "--input", "-"], input=payload.encode(), capture_output=True, text=True, check=True)
           sha = json.loads(r.stdout)["sha"]
           print(f"::notice title=PROBE_BLOB_SHA::{sha}")
           PY
