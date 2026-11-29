@@ -10,160 +10,170 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Probe live pelishaxpro.com endpoints
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python3 - <<'PY' > /tmp/probe.json
-          import json, re, urllib.request, urllib.parse, urllib.error, html as html_mod
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, traceback, urllib.parse
           from collections import Counter
 
           UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
           def get(url, ref="https://pelishaxpro.com/"):
-              req = urllib.request.Request(url, headers={
-                  "User-Agent": UA,
-                  "Referer": ref,
-                  "Accept-Language": "es-419,es;q=0.9,en;q=0.8",
-              })
-              try:
-                  with urllib.request.urlopen(req, timeout=15) as r:
-                      return r.status, r.geturl(), r.read().decode("utf-8", "replace")
-              except urllib.error.HTTPError as e:
-                  return e.code, url, e.read().decode("utf-8", "replace")[:500]
-              except Exception as e:
-                  return -1, url, str(e)
+              r = subprocess.run([
+                  "curl", "-sS", "-L", "--max-time", "12",
+                  "-A", UA, "-e", ref,
+                  "-H", "Accept-Language: es-419,es;q=0.9,en;q=0.8",
+                  "-w", "\n__CODE__:%{http_code}\n__URL__:%{url_effective}",
+                  url,
+              ], capture_output=True)
+              raw = r.stdout.decode("utf-8", "replace")
+              code = -1
+              final = url
+              m_c = re.search(r'\n__CODE__:(\d+)', raw)
+              m_u = re.search(r'\n__URL__:([^\n]+)', raw)
+              if m_c:
+                  code = int(m_c.group(1))
+              if m_u:
+                  final = m_u.group(1).strip()
+              body = re.sub(r'\n__CODE__:\d+\n__URL__:.*$', '', raw, flags=re.S)
+              return code, final, body
 
-          out = {}
+          try:
+              out = {}
+              for key, url in [
+                  ("home", "https://pelishaxpro.com/"),
+                  ("tv", "https://pelishaxpro.com/tv"),
+                  ("anime_73223", "https://pelishaxpro.com/animes/73223"),
+                  ("movie_5084", "https://pelishaxpro.com/movies/5084"),
+                  ("movie_5178", "https://pelishaxpro.com/movies/5178"),
+                  ("movie_1477317", "https://pelishaxpro.com/movies/1477317"),
+                  ("series_1396", "https://pelishaxpro.com/series/1396"),
+                  ("search_matrix", "https://pelishaxpro.com/search?search=matrix"),
+                  ("search_empty", "https://pelishaxpro.com/search?search=zzzznoresult9876"),
+                  ("network_213_p2_plain", "https://pelishaxpro.com/network/213?page=2"),
+                  ("network_213_p2_id", "https://pelishaxpro.com/network/213?id=213&page=2"),
+                  ("movies_last_page", "https://pelishaxpro.com/movies?search=&page=220"),
+                  ("sitemap", "https://pelishaxpro.com/sitemap.xml"),
+                  ("networks_p1", "https://pelishaxpro.com/networks"),
+                  ("networks_p2", "https://pelishaxpro.com/networks?page=2"),
+                  ("networks_p3", "https://pelishaxpro.com/networks?page=3"),
+                  ("genres", "https://pelishaxpro.com/genres"),
+              ]:
+                  st, final, body = get(url)
+                  entry = {"status": st, "final": final, "len": len(body)}
+                  if key == "tv":
+                      entry["body_snippet"] = body[body.find("<main") if "<main" in body else body.find("containerhax") if "containerhax" in body else 0 :][:10000]
+                  elif key == "home":
+                      m_top = re.search(r'data-type="top10".*?</div>\s*</div>', body, re.S)
+                      entry["top10_snippet"] = m_top.group(0)[:2000] if m_top else ""
+                      entry["section_headers"] = re.findall(r'<h[123][^>]*>(.*?)</h[123]>', body, re.S)
+                      entry["data_types"] = re.findall(r'data-type="([^"]+)"', body)
+                  elif key == "anime_73223":
+                      idx = body.find('id="serieTitle"')
+                      entry["body_main"] = body[max(0, idx-1200):idx+5000] if idx >= 0 else body[:6000]
+                      entry["sample_ep_links"] = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', body)[:10]
+                  elif key in ("movie_5084", "movie_5178", "movie_1477317"):
+                      entry["title"] = re.findall(r'<title>(.*?)</title>', body, re.S)
+                      entry["servers"] = [re.sub(r'\s+', ' ', s.strip()) for s in re.findall(r'<li[^>]*class="server-item"[^>]*>.*?</li>', body, re.S)]
+                  elif key == "series_1396":
+                      entry["ep_links"] = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', body)[:8]
+                  elif key in ("search_matrix", "search_empty"):
+                      cards = re.findall(r'<div class="card movie-card-link">.*?</h3>\s*</div>\s*</div>', body, re.S)
+                      entry["card_count"] = len(cards)
+                      entry["first_cards"] = [re.sub(r'\s+', ' ', c) for c in cards[:3]]
+                      entry["pag"] = re.findall(r'class="pagination".*?</ul>', body, re.S)[:1]
+                  elif key == "sitemap":
+                      entry["body"] = body[:3000]
+                  elif key.startswith("networks_"):
+                      nets = re.findall(r'<a[^>]*href="([^"]*/network/\d+)"[^>]*>(.*?)</a>', body, re.S)
+                      entry["networks"] = [(u, re.sub(r'<[^>]+>', ' ', t).strip()) for u, t in nets]
+                  elif key == "genres":
+                      entry["options"] = re.findall(r'<option value="([^"]*)"[^>]*>(.*?)</option>', body, re.S)
+                  elif key in ("network_213_p2_plain", "network_213_p2_id", "movies_last_page"):
+                      entry["card_count"] = len(re.findall(r'class="movie-card"', body))
+                      entry["pag_links"] = re.findall(r'<a[^>]*class="page-link"[^>]*href="([^"]*)"[^>]*>(.*?)</a>', body, re.S)
+                  out[key] = entry
 
-          # 1) Static pages structure
-          for key, url in [
-              ("home", "https://pelishaxpro.com/"),
-              ("tv", "https://pelishaxpro.com/tv"),
-              ("anime_73223", "https://pelishaxpro.com/animes/73223"),
-              ("movie_5084", "https://pelishaxpro.com/movies/5084"),
-              ("movie_5178", "https://pelishaxpro.com/movies/5178"),
-              ("movie_1477317", "https://pelishaxpro.com/movies/1477317"),
-              ("series_1396", "https://pelishaxpro.com/series/1396"),
-              ("search_matrix", "https://pelishaxpro.com/search?search=matrix"),
-              ("search_empty", "https://pelishaxpro.com/search?search=zzzznoresult9876"),
-              ("network_213_p2_plain", "https://pelishaxpro.com/network/213?page=2"),
-              ("network_213_p2_id", "https://pelishaxpro.com/network/213?id=213&page=2"),
-              ("movies_last_page", "https://pelishaxpro.com/movies?search=&page=220"),
-              ("sitemap", "https://pelishaxpro.com/sitemap.xml"),
-              ("networks_p1", "https://pelishaxpro.com/networks"),
-              ("networks_p2", "https://pelishaxpro.com/networks?page=2"),
-              ("networks_p3", "https://pelishaxpro.com/networks?page=3"),
-              ("genres", "https://pelishaxpro.com/genres"),
-          ]:
-              st, final, body = get(url)
-              out[key] = {"status": st, "final": final, "len": len(body)}
-              if key == "tv":
-                  out[key]["body_snippet"] = body[:12000]
-              elif key == "home":
-                  # extract sections and top10 card snippets
-                  m_top = re.search(r'data-type="top10".*?</div>\s*</div>', body, re.S)
-                  out[key]["top10_snippet"] = m_top.group(0)[:2000] if m_top else ""
-                  out[key]["section_headers"] = re.findall(r'<h[123][^>]*>(.*?)</h[123]>', body, re.S)
-                  out[key]["data_types"] = re.findall(r'data-type="([^"]+)"', body)
-              elif key == "anime_73223":
-                  out[key]["body_main"] = body[body.find('<div class="movie-detail') if '<div class="movie-detail' in body else 0 :][:10000]
-                  ep_links = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', body)
-                  out[key]["sample_ep_links"] = ep_links[:10]
-              elif key in ("movie_5084", "movie_5178", "movie_1477317"):
-                  out[key]["title"] = re.findall(r'<title>(.*?)</title>', body, re.S)
-                  out[key]["servers"] = [re.sub(r'\s+', ' ', s.strip()) for s in re.findall(r'<li[^>]*class="server-item"[^>]*>.*?</li>', body, re.S)]
-              elif key == "series_1396":
-                  out[key]["ep_links"] = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', body)[:8]
-              elif key in ("search_matrix", "search_empty"):
-                  cards = re.findall(r'<div class="card movie-card-link">.*?</h3>\s*</div>\s*</div>', body, re.S)
-                  out[key]["card_count"] = len(cards)
-                  out[key]["first_cards"] = [re.sub(r'\s+', ' ', c) for c in cards[:3]]
-                  out[key]["pag"] = re.findall(r'class="pagination".*?</ul>', body, re.S)[:1]
-              elif key == "sitemap":
-                  out[key]["body"] = body[:3000]
-              elif key.startswith("networks_"):
-                  nets = re.findall(r'<a[^>]*href="([^"]*/network/\d+)"[^>]*>(.*?)</a>', body, re.S)
-                  out[key]["networks"] = [(u, re.sub(r'<[^>]+>', ' ', t).strip()) for u, t in nets]
-              elif key == "genres":
-                  out[key]["options"] = re.findall(r'<option value="([^"]*)"[^>]*>(.*?)</option>', body, re.S)
-              elif key in ("network_213_p2_plain", "network_213_p2_id", "movies_last_page"):
-                  out[key]["card_count"] = len(re.findall(r'class="movie-card"', body))
-                  out[key]["pag_links"] = re.findall(r'<a[^>]*class="page-link"[^>]*href="([^"]*)"[^>]*>(.*?)</a>', body, re.S)
+              server_samples = []
+              hosts = Counter()
+              langs = Counter()
+              labels = Counter()
 
-          # 2) Crawl first 12 movies, 6 series (+1st ep), 6 animes (+1st ep) to collect all servers/hosts/langs
-          server_samples = []
-          hosts = Counter()
-          langs = Counter()
-          labels = Counter()
+              def scan_servers(page_url, html):
+                  for m in re.finditer(r'<li[^>]*class="server-item"[^>]*>(.*?)</li>', html, re.S):
+                      full = m.group(0)
+                      link = re.search(r'data-link="([^"]+)"', full)
+                      lang = re.search(r'data-lang="([^"]*)"', full)
+                      txt = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', m.group(1))).strip()
+                      u = link.group(1) if link else ""
+                      l = lang.group(1) if lang else ""
+                      host = urllib.parse.urlparse(u).netloc.lower()
+                      hosts[host] += 1
+                      langs[l] += 1
+                      labels[txt] += 1
+                      server_samples.append({"page": page_url, "link": u, "lang": l, "label": txt})
 
-          def scan_servers(page_url, html):
-              for m in re.finditer(r'<li[^>]*class="server-item"[^>]*>(.*?)</li>', html, re.S):
-                  full = m.group(0)
-                  link = re.search(r'data-link="([^"]+)"', full)
-                  lang = re.search(r'data-lang="([^"]*)"', full)
-                  txt = re.sub(r'<[^>]+>', ' ', m.group(1))
-                  txt = re.sub(r'\s+', ' ', txt).strip()
-                  u = link.group(1) if link else ""
-                  l = lang.group(1) if lang else ""
-                  host = urllib.parse.urlparse(u).netloc.lower()
-                  hosts[host] += 1
-                  langs[l] += 1
-                  labels[txt] += 1
-                  server_samples.append({"page": page_url, "link": u, "lang": l, "label": txt})
+              _, _, m_html = get("https://pelishaxpro.com/movies")
+              for ml in list(dict.fromkeys(re.findall(r'https://pelishaxpro\.com/movies/\d+', m_html)))[:15]:
+                  _, _, mh = get(ml)
+                  scan_servers(ml, mh)
 
-          _, _, m_html = get("https://pelishaxpro.com/movies")
-          m_links = list(dict.fromkeys(re.findall(r'https://pelishaxpro\.com/movies/\d+', m_html)))[:15]
-          for ml in m_links:
-              _, _, mh = get(ml)
-              scan_servers(ml, mh)
+              _, _, s_html = get("https://pelishaxpro.com/series")
+              for sl in list(dict.fromkeys(re.findall(r'https://pelishaxpro\.com/series/\d+', s_html)))[:8]:
+                  _, _, sh = get(sl)
+                  eps = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', sh)
+                  if eps:
+                      _, _, eh = get(eps[0])
+                      scan_servers(eps[0], eh)
 
-          _, _, s_html = get("https://pelishaxpro.com/series")
-          s_links = list(dict.fromkeys(re.findall(r'https://pelishaxpro\.com/series/\d+', s_html)))[:8]
-          for sl in s_links:
-              _, _, sh = get(sl)
-              eps = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', sh)
-              if eps:
-                  _, _, eh = get(eps[0])
-                  scan_servers(eps[0], eh)
+              _, _, a_html = get("https://pelishaxpro.com/animes")
+              for al in list(dict.fromkeys(re.findall(r'https://pelishaxpro\.com/animes/\d+', a_html)))[:8]:
+                  _, _, ah = get(al)
+                  eps = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', ah)
+                  if eps:
+                      _, _, eh = get(eps[0])
+                      scan_servers(eps[0], eh)
 
-          _, _, a_html = get("https://pelishaxpro.com/animes")
-          a_links = list(dict.fromkeys(re.findall(r'https://pelishaxpro\.com/animes/\d+', a_html)))[:8]
-          for al in a_links:
-              _, _, ah = get(al)
-              eps = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', ah)
-              if eps:
-                  _, _, eh = get(eps[0])
-                  scan_servers(eps[0], eh)
+              for ep in ["https://pelishaxpro.com/tv/1396/1/1", "https://pelishaxpro.com/tv/73223/1/1", "https://pelishaxpro.com/tv/247718/1/1"]:
+                  st, _, eh = get(ep)
+                  if st == 200:
+                      scan_servers(ep, eh)
 
-          # Also check Breaking Bad ep 1 and Black Clover ep 1
-          for ep in ["https://pelishaxpro.com/tv/1396/1/1", "https://pelishaxpro.com/tv/73223/1/1", "https://pelishaxpro.com/tv/247718/1/1"]:
-              st, fin, eh = get(ep)
-              if st == 200:
-                  scan_servers(ep, eh)
+              out["hosts"] = dict(hosts)
+              out["langs"] = dict(langs)
+              out["labels"] = dict(labels)
+              uniq = {}
+              for s in server_samples:
+                  k = (urllib.parse.urlparse(s["link"]).netloc.lower(), s["lang"], s["label"])
+                  if k not in uniq:
+                      uniq[k] = s
+              out["server_examples"] = list(uniq.values())
 
-          out["hosts"] = dict(hosts)
-          out["langs"] = dict(langs)
-          out["labels"] = dict(labels)
-          # keep 1 example per (host, lang, label)
-          unique_examples = {}
-          for s in server_samples:
-              k = (urllib.parse.urlparse(s["link"]).netloc.lower(), s["lang"], s["label"])
-              if k not in unique_examples:
-                  unique_examples[k] = s
-          out["server_examples"] = list(unique_examples.values())
+              # Also probe one embed of each discovered host
+              embed_probes = {}
+              seen_hosts = set()
+              for s in server_samples:
+                  h = urllib.parse.urlparse(s["link"]).netloc.lower()
+                  if h and h not in seen_hosts:
+                      seen_hosts.add(h)
+                      st, fin, eb = get(s["link"], ref=s["page"])
+                      embed_probes[h] = {"req": s["link"], "status": st, "final": fin, "len": len(eb), "snippet": eb[:1500]}
+              out["embed_probes"] = embed_probes
 
-          print(json.dumps(out, ensure_ascii=False))
-          PY
-
-          ls -lh /tmp/probe.json
-          python3 - <<'PY'
-          import base64, json, os, subprocess
-          data = open("/tmp/probe.json", "rb").read()
-          payload = json.dumps({"content": base64.b64encode(data).decode(), "encoding": "base64"})
-          repo = os.environ["GITHUB_REPOSITORY"]
-          r = subprocess.run(["gh", "api", f"repos/{repo}/git/blobs", "--input", "-"], input=payload.encode(), capture_output=True, text=True, check=True)
-          sha = json.loads(r.stdout)["sha"]
-          print(f"::notice title=PROBE_BLOB_SHA::{sha}")
+              data = json.dumps(out, ensure_ascii=False).encode("utf-8")
+              payload = json.dumps({"content": base64.b64encode(data).decode(), "encoding": "base64"})
+              repo = os.environ["GITHUB_REPOSITORY"]
+              r = subprocess.run(["gh", "api", f"repos/{repo}/git/blobs", "--input", "-"], input=payload.encode(), capture_output=True, text=True)
+              if r.returncode != 0:
+                  raise RuntimeError(f"gh api failed ({r.returncode}): {r.stderr} {r.stdout}")
+              sha = json.loads(r.stdout)["sha"]
+              print(f"::notice title=PROBE_BLOB_SHA::{sha}")
+          except Exception:
+              msg = traceback.format_exc().replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D")
+              print(f"::error::{msg}")
+              raise
           PY
