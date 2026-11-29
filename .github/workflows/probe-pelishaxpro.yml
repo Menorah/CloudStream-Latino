@@ -167,7 +167,7 @@ jobs:
               data = json.dumps(out, ensure_ascii=False).encode("utf-8")
               payload = json.dumps({"content": base64.b64encode(data).decode(), "encoding": "base64"})
               repo = os.environ["GITHUB_REPOSITORY"]
-              r = subprocess.run(["gh", "api", f"repos/{repo}/git/blobs", "--input", "-"], input=payload.encode(), capture_output=True, text=True)
+              r = subprocess.run(["gh", "api", f"repos/{repo}/git/blobs", "--input", "-"], input=payload, capture_output=True, text=True)
               if r.returncode != 0:
                   raise RuntimeError(f"gh api failed ({r.returncode}): {r.stderr} {r.stdout}")
               sha = json.loads(r.stdout)["sha"]
