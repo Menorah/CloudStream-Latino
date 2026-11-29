@@ -56,7 +56,7 @@ class HDFullProvider(
 
     override var mainUrl = HDFullAuthHelper.DEFAULT_MAIN_URL
     override var name = "HDFull"
-    override var lang = "es-419"
+    override var lang = "mx"
     override val hasMainPage = true
     override val hasQuickSearch = true
     override val supportedTypes = setOf(

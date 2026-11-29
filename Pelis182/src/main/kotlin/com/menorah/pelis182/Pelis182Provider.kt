@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicLong
 class Pelis182Provider : MainAPI() {
     override var mainUrl = Pelis182Markup.MAIN_URL
     override var name = "Pelis182"
-    override var lang = "es-419"
+    override var lang = "mx"
     override val hasMainPage = true
     override val hasQuickSearch = true
     override val supportedTypes = setOf(

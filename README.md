@@ -1,6 +1,6 @@
 # Cloudy-Latino
 
-Repositorio de extensiones no oficiales en **español latino (`es-419`)** para Cloudy y CloudStream.
+Repositorio de extensiones no oficiales en **español latino (`mx`)** para Cloudy y CloudStream.
 
 ## Complementos incluidos
 
@@ -32,7 +32,7 @@ Repositorio de extensiones no oficiales en **español latino (`es-419`)** para C
    https://github.com/Menorah/Cloudy-Latino/releases/download/cloudstream/repo.json
    ```
 
-3. Instala los complementos que quieras y verifica en los ajustes de idioma que **Español (Latinoamérica)** (`es-419`) esté activo.
+3. Instala los complementos que quieras y verifica en los ajustes de idioma que **Español mexicano** (`mx`) esté activo.
 
 ## Compilación
 

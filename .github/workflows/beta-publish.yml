@@ -105,7 +105,7 @@ jobs:
               assert (pathlib.Path('output') / name).stat().st_size > 0
           assert (pathlib.Path('output') / 'repo-icon.png').stat().st_size > 0
           for p in plugins:
-              assert p.get('language') == 'es-419', p
+              assert p.get('language') == 'mx', p
               icon = p.get('iconUrl') or ''
               assert icon.startswith('https://') and not icon.lower().endswith('.svg'), p
               prefix = 'https://raw.githubusercontent.com/Menorah/Cloudy-Latino/main/'

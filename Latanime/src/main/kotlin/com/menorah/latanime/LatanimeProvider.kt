@@ -38,7 +38,7 @@ class LatanimeProvider : MainAPI() {
     override var name = "Latanime"
     override val hasMainPage = true
     override val hasQuickSearch = true
-    override var lang = "es-419"
+    override var lang = "mx"
     override val supportedTypes = setOf(
         TvType.Anime,
         TvType.AnimeMovie,

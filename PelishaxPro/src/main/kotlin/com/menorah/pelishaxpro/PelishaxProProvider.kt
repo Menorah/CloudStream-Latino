@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicLong
 class PelishaxProProvider : MainAPI() {
     override var mainUrl = PelishaxProMarkup.MAIN_URL
     override var name = "PelishaxPro"
-    override var lang = "es-419"
+    override var lang = "mx"
     override val hasMainPage = true
     override val hasQuickSearch = true
     override val supportedTypes = setOf(
