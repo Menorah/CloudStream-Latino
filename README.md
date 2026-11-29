@@ -16,6 +16,7 @@ Repositorio de extensiones no oficiales en **español latino (`es-419`)** para C
 - **HDFull** (películas, series, anime y novelas; requiere cuenta gratuita desde Ajustes del complemento)
 - **PeliCineHD** (películas y series)
 - **Pelis182** (películas, series y anime)
+- **PelishaxPro** (películas, series y anime)
 - **PelisJuanita** (películas y series; requiere verificación manual desde Ajustes del complemento)
 - **PoseidonHD2** (películas y series)
 - **Repelis24CZ** (películas y series)
