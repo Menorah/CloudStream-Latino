@@ -1,4 +1,4 @@
-name: Probe pelishaxpro.com live
+name: Probe pelishaxpro.com details
 on:
   push:
     branches: ['arena/**']
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Probe live pelishaxpro.com endpoints
+      - name: Probe live pelishaxpro.com details
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -35,73 +35,45 @@ jobs:
               final = url
               m_c = re.search(r'\n__CODE__:(\d+)', raw)
               m_u = re.search(r'\n__URL__:([^\n]+)', raw)
-              if m_c:
-                  code = int(m_c.group(1))
-              if m_u:
-                  final = m_u.group(1).strip()
+              if m_c: code = int(m_c.group(1))
+              if m_u: final = m_u.group(1).strip()
               body = re.sub(r'\n__CODE__:\d+\n__URL__:.*$', '', raw, flags=re.S)
               return code, final, body
 
           try:
               out = {}
-              for key, url in [
-                  ("home", "https://pelishaxpro.com/"),
-                  ("tv", "https://pelishaxpro.com/tv"),
-                  ("anime_73223", "https://pelishaxpro.com/animes/73223"),
-                  ("movie_5084", "https://pelishaxpro.com/movies/5084"),
-                  ("movie_5178", "https://pelishaxpro.com/movies/5178"),
-                  ("movie_1477317", "https://pelishaxpro.com/movies/1477317"),
-                  ("series_1396", "https://pelishaxpro.com/series/1396"),
-                  ("search_matrix", "https://pelishaxpro.com/search?search=matrix"),
-                  ("search_empty", "https://pelishaxpro.com/search?search=zzzznoresult9876"),
-                  ("network_213_p2_plain", "https://pelishaxpro.com/network/213?page=2"),
-                  ("network_213_p2_id", "https://pelishaxpro.com/network/213?id=213&page=2"),
-                  ("movies_last_page", "https://pelishaxpro.com/movies?search=&page=220"),
-                  ("sitemap", "https://pelishaxpro.com/sitemap.xml"),
-                  ("networks_p1", "https://pelishaxpro.com/networks"),
-                  ("networks_p2", "https://pelishaxpro.com/networks?page=2"),
-                  ("networks_p3", "https://pelishaxpro.com/networks?page=3"),
-                  ("genres", "https://pelishaxpro.com/genres"),
-              ]:
-                  st, final, body = get(url)
-                  entry = {"status": st, "final": final, "len": len(body)}
-                  if key == "tv":
-                      entry["body_snippet"] = body[body.find("<main") if "<main" in body else body.find("containerhax") if "containerhax" in body else 0 :][:10000]
-                  elif key == "home":
-                      m_top = re.search(r'data-type="top10".*?</div>\s*</div>', body, re.S)
-                      entry["top10_snippet"] = m_top.group(0)[:2000] if m_top else ""
-                      entry["section_headers"] = re.findall(r'<h[123][^>]*>(.*?)</h[123]>', body, re.S)
-                      entry["data_types"] = re.findall(r'data-type="([^"]+)"', body)
-                  elif key == "anime_73223":
-                      idx = body.find('id="serieTitle"')
-                      entry["body_main"] = body[max(0, idx-1200):idx+5000] if idx >= 0 else body[:6000]
-                      entry["sample_ep_links"] = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', body)[:10]
-                  elif key in ("movie_5084", "movie_5178", "movie_1477317"):
-                      entry["title"] = re.findall(r'<title>(.*?)</title>', body, re.S)
-                      entry["servers"] = [re.sub(r'\s+', ' ', s.strip()) for s in re.findall(r'<li[^>]*class="server-item"[^>]*>.*?</li>', body, re.S)]
-                  elif key == "series_1396":
-                      entry["ep_links"] = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', body)[:8]
-                  elif key in ("search_matrix", "search_empty"):
-                      cards = re.findall(r'<div class="card movie-card-link">.*?</h3>\s*</div>\s*</div>', body, re.S)
-                      entry["card_count"] = len(cards)
-                      entry["first_cards"] = [re.sub(r'\s+', ' ', c) for c in cards[:3]]
-                      entry["pag"] = re.findall(r'class="pagination".*?</ul>', body, re.S)[:1]
-                  elif key == "sitemap":
-                      entry["body"] = body[:3000]
-                  elif key.startswith("networks_"):
-                      nets = re.findall(r'<a[^>]*href="([^"]*/network/\d+)"[^>]*>(.*?)</a>', body, re.S)
-                      entry["networks"] = [(u, re.sub(r'<[^>]+>', ' ', t).strip()) for u, t in nets]
-                  elif key == "genres":
-                      entry["options"] = re.findall(r'<option value="([^"]*)"[^>]*>(.*?)</option>', body, re.S)
-                  elif key in ("network_213_p2_plain", "network_213_p2_id", "movies_last_page"):
-                      entry["card_count"] = len(re.findall(r'class="movie-card"', body))
-                      entry["pag_links"] = re.findall(r'<a[^>]*class="page-link"[^>]*href="([^"]*)"[^>]*>(.*?)</a>', body, re.S)
-                  out[key] = entry
 
-              server_samples = []
+              # 1) Search empty vs matrix + search?search=&page=2
+              for k, u in [
+                  ("search_empty", "https://pelishaxpro.com/search?search=zzzznoresult9876"),
+                  ("search_matrix", "https://pelishaxpro.com/search?search=matrix"),
+                  ("search_a", "https://pelishaxpro.com/search?search=amor"),
+                  ("movies_search_matrix", "https://pelishaxpro.com/movies?search=matrix"),
+                  ("movies_search_empty", "https://pelishaxpro.com/movies?search=zzzznoresult9876"),
+              ]:
+                  st, fin, body = get(u)
+                  idx = body.find("<main")
+                  if idx == -1: idx = body.find("containerhax")
+                  out[k] = {
+                      "status": st, "len": len(body),
+                      "cards": len(re.findall(r'class="movie-card"', body)),
+                      "main_head": body[max(0, idx):max(0, idx)+2500],
+                      "pag": re.findall(r'<ul[^>]*class="pagination".*?</ul>', body, re.S),
+                  }
+
+              # 2) Anime 73223 full detail snippet
+              _, _, a73 = get("https://pelishaxpro.com/animes/73223")
+              idx = a73.find('<div class="movie-detail')
+              if idx == -1: idx = a73.find('id="serieTitle"')
+              out["anime_73223_snippet"] = a73[max(0, idx-500):max(0, idx)+6000]
+              out["anime_73223_ep_links"] = re.findall(r'href="([^"]*/tv/[^"]+)"', a73)[:15]
+              out["anime_73223_seasons"] = re.findall(r'<option[^>]*value="[^"]*"[^>]*>.*?</option>', a73, re.S)
+
+              # 3) Crawl 20 movies, 10 series, 10 animes using relative or absolute paths!
               hosts = Counter()
               langs = Counter()
               labels = Counter()
+              examples = {}
 
               def scan_servers(page_url, html):
                   for m in re.finditer(r'<li[^>]*class="server-item"[^>]*>(.*?)</li>', html, re.S):
@@ -115,54 +87,67 @@ jobs:
                       hosts[host] += 1
                       langs[l] += 1
                       labels[txt] += 1
-                      server_samples.append({"page": page_url, "link": u, "lang": l, "label": txt})
+                      k = (host, l, txt)
+                      if k not in examples:
+                          examples[k] = {"page": page_url, "link": u, "lang": l, "label": txt}
 
               _, _, m_html = get("https://pelishaxpro.com/movies")
-              for ml in list(dict.fromkeys(re.findall(r'https://pelishaxpro\.com/movies/\d+', m_html)))[:15]:
-                  _, _, mh = get(ml)
-                  scan_servers(ml, mh)
+              m_links = list(dict.fromkeys(re.findall(r'href="((?:https://pelishaxpro\.com)?/movies/\d+)"', m_html)))[:20]
+              out["m_links_sample"] = m_links[:5]
+              for ml in m_links:
+                  u = urllib.parse.urljoin("https://pelishaxpro.com/", ml)
+                  _, _, mh = get(u)
+                  scan_servers(u, mh)
 
               _, _, s_html = get("https://pelishaxpro.com/series")
-              for sl in list(dict.fromkeys(re.findall(r'https://pelishaxpro\.com/series/\d+', s_html)))[:8]:
-                  _, _, sh = get(sl)
-                  eps = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', sh)
+              s_links = list(dict.fromkeys(re.findall(r'href="((?:https://pelishaxpro\.com)?/series/\d+)"', s_html)))[:10]
+              out["s_links_sample"] = s_links[:5]
+              for sl in s_links:
+                  u = urllib.parse.urljoin("https://pelishaxpro.com/", sl)
+                  _, _, sh = get(u)
+                  eps = re.findall(r'href="((?:https://pelishaxpro\.com)?/tv/\d+/\d+/\d+)"', sh)
                   if eps:
-                      _, _, eh = get(eps[0])
-                      scan_servers(eps[0], eh)
+                      eu = urllib.parse.urljoin("https://pelishaxpro.com/", eps[0])
+                      _, _, eh = get(eu)
+                      scan_servers(eu, eh)
 
               _, _, a_html = get("https://pelishaxpro.com/animes")
-              for al in list(dict.fromkeys(re.findall(r'https://pelishaxpro\.com/animes/\d+', a_html)))[:8]:
-                  _, _, ah = get(al)
-                  eps = re.findall(r'https://pelishaxpro\.com/tv/\d+/\d+/\d+', ah)
+              a_links = list(dict.fromkeys(re.findall(r'href="((?:https://pelishaxpro\.com)?/animes/\d+)"', a_html)))[:10]
+              out["a_links_sample"] = a_links[:5]
+              for al in a_links:
+                  u = urllib.parse.urljoin("https://pelishaxpro.com/", al)
+                  _, _, ah = get(u)
+                  eps = re.findall(r'href="((?:https://pelishaxpro\.com)?/tv/\d+/\d+/\d+)"', ah)
                   if eps:
-                      _, _, eh = get(eps[0])
-                      scan_servers(eps[0], eh)
-
-              for ep in ["https://pelishaxpro.com/tv/1396/1/1", "https://pelishaxpro.com/tv/73223/1/1", "https://pelishaxpro.com/tv/247718/1/1"]:
-                  st, _, eh = get(ep)
-                  if st == 200:
-                      scan_servers(ep, eh)
+                      eu = urllib.parse.urljoin("https://pelishaxpro.com/", eps[0])
+                      _, _, eh = get(eu)
+                      scan_servers(eu, eh)
 
               out["hosts"] = dict(hosts)
               out["langs"] = dict(langs)
               out["labels"] = dict(labels)
-              uniq = {}
-              for s in server_samples:
-                  k = (urllib.parse.urlparse(s["link"]).netloc.lower(), s["lang"], s["label"])
-                  if k not in uniq:
-                      uniq[k] = s
-              out["server_examples"] = list(uniq.values())
+              out["examples"] = list(examples.values())
 
-              # Also probe one embed of each discovered host
+              # 4) Probe vidara.to, vidmoly.biz, and 1 of each new host
               embed_probes = {}
-              seen_hosts = set()
-              for s in server_samples:
-                  h = urllib.parse.urlparse(s["link"]).netloc.lower()
-                  if h and h not in seen_hosts:
-                      seen_hosts.add(h)
-                      st, fin, eb = get(s["link"], ref=s["page"])
-                      embed_probes[h] = {"req": s["link"], "status": st, "final": fin, "len": len(eb), "snippet": eb[:1500]}
+              probe_urls = [
+                  ("vidara", "https://vidara.to/e/r8riaE8EAmeFm", "https://pelishaxpro.com/movies/5084"),
+                  ("vidmoly", "https://vidmoly.biz/embed-i5h82uzxkt0k.html", "https://pelishaxpro.com/movies/5084"),
+              ]
+              seen = {"vidara.to", "vidmoly.biz", "streamwish.to", "vidhidevip.com", "ok.ru"}
+              for ex in examples.values():
+                  h = urllib.parse.urlparse(ex["link"]).netloc.lower()
+                  if h and h not in seen:
+                      seen.add(h)
+                      probe_urls.append((h, ex["link"], ex["page"]))
+              for tag, u, ref in probe_urls:
+                  st, fin, eb = get(u, ref=ref)
+                  embed_probes[tag] = {"req": u, "status": st, "final": fin, "len": len(eb), "snippet": eb[:2500]}
               out["embed_probes"] = embed_probes
+
+              # 5) Check /genres raw script/options and /home raw carousel + sections
+              _, _, gh = get("https://pelishaxpro.com/genres")
+              out["genres_snippet"] = gh[gh.find("<main") if "<main" in gh else gh.find("containerhax") if "containerhax" in gh else 0:][:3000]
 
               data = json.dumps(out, ensure_ascii=False).encode("utf-8")
               payload = json.dumps({"content": base64.b64encode(data).decode(), "encoding": "base64"})
