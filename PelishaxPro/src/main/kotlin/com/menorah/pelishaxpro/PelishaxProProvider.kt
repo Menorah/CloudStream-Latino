@@ -223,8 +223,8 @@ class PelishaxProProvider : MainAPI() {
             defaultKind = defaultKindForPath(request.data),
         )
         return newHomePageResponse(
-            request = request,
-            list = parsed.items.map { it.toSearchResponse() },
+            request,
+            parsed.items.map { it.toSearchResponse() },
             hasNext = parsed.hasNext,
         )
     }

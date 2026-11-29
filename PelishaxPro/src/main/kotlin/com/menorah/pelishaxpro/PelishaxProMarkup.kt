@@ -548,9 +548,10 @@ internal object PelishaxProMarkup {
             val badgeType = doc.selectFirst("span.name-s-a")?.text()?.trim()
             val tmdbId = extractTmdbId(doc, pageUrl)
 
-            var parentSeriesUrl = doc.selectFirst(".navigation-buttons a.center-button[href]")?.let {
-                resolveUrl(base, it.attr("href"))
-            }
+            var parentSeriesUrl: String? = resolveUrl(
+                base,
+                doc.selectFirst(".navigation-buttons a.center-button[href]")?.attr("href"),
+            )
             if (parentSeriesUrl == null && tvMatch != null) {
                 val id = tvMatch.groupValues[1]
                 val parentSeg = if (badgeType.equals("Anime", ignoreCase = true)) "animes" else "series"
