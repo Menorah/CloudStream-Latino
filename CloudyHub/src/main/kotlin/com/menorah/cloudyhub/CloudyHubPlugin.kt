@@ -11,6 +11,7 @@ class CloudyHubPlugin : Plugin() {
     private val activeServiceProviders = LinkedHashMap<String, CloudyHubServiceProvider>()
 
     override fun load(context: Context) {
+        CloudyHubRatingBadges.setPluginResources(resources)
         val configStore = AndroidCloudyHubConfigStore(context)
         val networkClient = CloudyHubNetworkClient()
         val aggregator = CloudyHubAggregator(configStore)
@@ -34,6 +35,7 @@ class CloudyHubPlugin : Plugin() {
 
     override fun beforeUnload() {
         CloudyHubRatingsOverlayInstaller.uninstall()
+        CloudyHubRatingBadges.setPluginResources(null)
     }
 
     private fun syncServiceProviders(

@@ -4,16 +4,14 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
@@ -45,11 +43,8 @@ import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 data class CloudyHubRatingSnapshot(
     val canonicalUrl: String,
@@ -119,22 +114,35 @@ object CloudyHubRatingRegistry {
 }
 
 internal object CloudyHubRatingBadges {
-    private enum class BadgeArt(val widthDp: Int, val heightDp: Int) {
-        IMDB(30, 16),
-        TMDB(22, 16),
-        TRAKT(16, 16),
-        RT_CERTIFIED_FRESH(23, 23),
-        RT_FRESH(16, 16),
-        RT_ROTTEN(16, 16),
-        AUDIENCE_VERIFIED_HOT(23, 23),
-        AUDIENCE_HOT(16, 16),
-        AUDIENCE_STALE(16, 16),
-        METACRITIC(16, 16),
-        LETTERBOXD(20, 16),
-        MAL(22, 16),
+    private enum class BadgeArt(val widthDp: Int, val heightDp: Int, val resName: String) {
+        IMDB(30, 16, "cloudyhub_rating_imdb"),
+        TMDB(22, 16, "cloudyhub_rating_tmdb"),
+        TRAKT(16, 16, "cloudyhub_rating_trakt"),
+        RT_CERTIFIED_FRESH(23, 23, "cloudyhub_rating_rt_certified_fresh"),
+        RT_FRESH(16, 16, "cloudyhub_rating_rt_fresh"),
+        RT_ROTTEN(16, 16, "cloudyhub_rating_rt_rotten"),
+        AUDIENCE_VERIFIED_HOT(23, 23, "cloudyhub_rating_audience_verified_hot"),
+        AUDIENCE_HOT(16, 16, "cloudyhub_rating_audience_hot"),
+        AUDIENCE_STALE(16, 16, "cloudyhub_rating_audience_stale"),
+        METACRITIC(16, 16, "cloudyhub_rating_metacritic"),
+        LETTERBOXD(28, 12, "cloudyhub_rating_letterboxd"),
+        MAL(22, 16, "cloudyhub_rating_mal"),
     }
 
+    private val resourcePackages = listOf("com.menorah.cloudyhub", "com.example")
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
+
+    @Volatile
+    private var pluginResources: Resources? = null
+
+    fun setPluginResources(resources: Resources?) {
+        pluginResources = resources
+        bitmapCache.clear()
+    }
+
+    internal fun expectedResourceNames(): List<String> = BadgeArt.entries.map { it.resName }
+
+    internal fun resolveResourceName(badge: CloudyHubRatingBadge): String = resolveArt(badge).resName
 
     private fun resolveArt(badge: CloudyHubRatingBadge): BadgeArt = when (badge.source) {
         RatingSource.IMDB -> BadgeArt.IMDB
@@ -163,18 +171,42 @@ internal object CloudyHubRatingBadges {
 
     fun getBitmap(badge: CloudyHubRatingBadge, density: Float): Bitmap {
         val art = resolveArt(badge)
-        // 2x supersampled offscreen bitmap keeps Canvas text/curves razor-sharp on all DPI screens
+        val resCacheKey = "res:${art.name}"
+        bitmapCache[resCacheKey]?.takeIf { !it.isRecycled }?.let { return it }
+
+        decodeBundledBitmap(art)?.let { bundled ->
+            bitmapCache[resCacheKey] = bundled
+            return bundled
+        }
+
+        // Fallback vector badge only when plugin resources are unavailable (e.g. JVM unit tests)
         val scale = (density * 2f).coerceAtLeast(2f)
         val bmpW = (art.widthDp * scale).roundToInt().coerceAtLeast(16)
         val bmpH = (art.heightDp * scale).roundToInt().coerceAtLeast(16)
-        val cacheKey = "${art.name}:${bmpW}x$bmpH"
-        bitmapCache[cacheKey]?.takeIf { !it.isRecycled }?.let { return it }
+        val fallbackKey = "fallback:${art.name}:${bmpW}x$bmpH"
+        bitmapCache[fallbackKey]?.takeIf { !it.isRecycled }?.let { return it }
 
         val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        drawArt(canvas, art, bmpW.toFloat(), bmpH.toFloat())
-        bitmapCache[cacheKey] = bmp
+        drawFallbackArt(Canvas(bmp), art, bmpW.toFloat(), bmpH.toFloat())
+        bitmapCache[fallbackKey] = bmp
         return bmp
+    }
+
+    private fun decodeBundledBitmap(art: BadgeArt): Bitmap? {
+        val res = pluginResources ?: return null
+        var resId = 0
+        for (pkg in resourcePackages) {
+            resId = runCatching { res.getIdentifier(art.resName, "drawable", pkg) }.getOrDefault(0)
+            if (resId != 0) break
+        }
+        if (resId == 0) return null
+        return runCatching {
+            val opts = BitmapFactory.Options().apply {
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeResource(res, resId, opts)
+        }.getOrNull()
     }
 
     private fun drawCenteredText(
@@ -191,409 +223,41 @@ internal object CloudyHubRatingBadges {
         canvas.drawText(text, x, y, paint)
     }
 
-    private fun drawArt(canvas: Canvas, art: BadgeArt, w: Float, h: Float) {
+    private fun drawFallbackArt(canvas: Canvas, art: BadgeArt, w: Float, h: Float) {
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             typeface = Typeface.DEFAULT_BOLD
+            color = Color.WHITE
+            textSize = h * 0.56f
         }
-
-        when (art) {
-            BadgeArt.IMDB -> {
-                val rect = RectF(0f, 0f, w, h)
-                fillPaint.color = Color.parseColor("#F5C518")
-                canvas.drawRoundRect(rect, h * 0.22f, h * 0.22f, fillPaint)
-
-                textPaint.color = Color.parseColor("#0B0B0E")
-                textPaint.textScaleX = 0.85f
-                textPaint.textSize = h * 0.68f
-                drawCenteredText(canvas, "IMDb", w / 2f, h / 2f, textPaint)
-            }
-
-            BadgeArt.TMDB -> {
-                val s = h / 16f
-                val grad = LinearGradient(
-                    0f, 0f, w, h,
-                    Color.parseColor("#90CEA1"),
-                    Color.parseColor("#01B4E4"),
-                    Shader.TileMode.CLAMP,
-                )
-                val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.FILL
-                    shader = grad
-                }
-                val wordPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                    typeface = Typeface.DEFAULT_BOLD
-                    shader = grad
-                }
-
-                val pad = 0.4f * s
-                val rowTextSize = 4.6f * s
-
-                // Row 1: "THE" + capsule bar
-                wordPaint.textSize = rowTextSize
-                wordPaint.textScaleX = 0.92f
-                val theW = wordPaint.measureText("THE")
-                canvas.drawText("THE", pad, 4.3f * s, wordPaint)
-                val topBarLeft = (pad + theW + 1.0f * s).coerceAtMost(w - pad - 4f * s)
-                canvas.drawRoundRect(
-                    RectF(topBarLeft, 0.9f * s, w - pad, 4.2f * s),
-                    1.65f * s, 1.65f * s, barPaint,
-                )
-
-                // Row 2: "MOVIE" fitted cleanly across width
-                wordPaint.textSize = 4.8f * s
-                wordPaint.textScaleX = 1.0f
-                val rawMovieW = wordPaint.measureText("MOVIE").coerceAtLeast(1f)
-                val maxRowW = (w - pad * 2f).coerceAtLeast(1f)
-                if (rawMovieW > maxRowW) {
-                    wordPaint.textScaleX = maxRowW / rawMovieW
-                }
-                canvas.drawText("MOVIE", pad, 9.8f * s, wordPaint)
-
-                // Row 3: capsule bar + "DB"
-                wordPaint.textSize = rowTextSize
-                wordPaint.textScaleX = 0.92f
-                val dbW = wordPaint.measureText("DB")
-                val bottomBarRight = (w - pad - dbW - 1.0f * s).coerceAtLeast(pad + 4f * s)
-                canvas.drawRoundRect(
-                    RectF(pad, 11.4f * s, bottomBarRight, 14.7f * s),
-                    1.65f * s, 1.65f * s, barPaint,
-                )
-                canvas.drawText("DB", w - pad - dbW, 14.8f * s, wordPaint)
-            }
-
-            BadgeArt.TRAKT -> {
-                val s = w / 16f
-                val cx = w / 2f
-                val cy = h / 2f
-
-                // Subtle dark interior backing for contrast
-                fillPaint.color = Color.parseColor("#18090B")
-                canvas.drawCircle(cx, cy, 6.7f * s, fillPaint)
-
-                // Red outer ring
-                strokePaint.color = Color.parseColor("#ED1C24")
-                strokePaint.strokeWidth = 1.55f * s
-                canvas.drawCircle(cx, cy, 6.6f * s, strokePaint)
-
-                // Stylized Trakt T + diagonal slashes clipped inside ring
-                canvas.save()
-                val clip = Path().apply { addCircle(cx, cy, 6.1f * s, Path.Direction.CW) }
-                canvas.clipPath(clip)
-
-                strokePaint.color = Color.parseColor("#ED1C24")
-                strokePaint.strokeWidth = 1.25f * s
-                // Diagonal upper-left Trakt streaks
-                canvas.drawLine(8.2f * s, 2.2f * s, 3.2f * s, 7.2f * s, strokePaint)
-                canvas.drawLine(10.5f * s, 2.7f * s, 4.5f * s, 8.7f * s, strokePaint)
-                // T crossbar & stem
-                canvas.drawLine(7.5f * s, 7.5f * s, 13.4f * s, 7.5f * s, strokePaint)
-                canvas.drawLine(8.8f * s, 7.5f * s, 8.8f * s, 13.9f * s, strokePaint)
-                canvas.restore()
-            }
-
-            BadgeArt.RT_CERTIFIED_FRESH -> {
-                val s = w / 23f
-                val cx = w / 2f
-                val cy = h / 2f + 0.7f * s
-
-                // Outer 16-point scalloped golden-amber Certified seal
-                val sealPath = Path()
-                val teeth = 16
-                val rOuter = 9.8f * s
-                val rInner = 8.4f * s
-                for (i in 0 until teeth * 2) {
-                    val r = if (i % 2 == 0) rOuter else rInner
-                    val angle = (i * PI / teeth) - PI / 2.0
-                    val px = cx + (cos(angle) * r).toFloat()
-                    val py = cy + (sin(angle) * r).toFloat()
-                    if (i == 0) sealPath.moveTo(px, py) else sealPath.lineTo(px, py)
-                }
-                sealPath.close()
-                fillPaint.color = Color.parseColor("#FACC15")
-                canvas.drawPath(sealPath, fillPaint)
-                strokePaint.color = Color.parseColor("#CA8A04")
-                strokePaint.strokeWidth = 0.7f * s
-                canvas.drawPath(sealPath, strokePaint)
-
-                // Inner dark ring & bright red tomato center
-                fillPaint.color = Color.parseColor("#111827")
-                canvas.drawCircle(cx, cy, 6.9f * s, fillPaint)
-                fillPaint.color = Color.parseColor("#FA320A")
-                canvas.drawCircle(cx, cy, 6.2f * s, fillPaint)
-
-                // Green leaf crown above seal
-                drawLeafCrown(canvas, cx, cy - 6.6f * s, s * 1.15f, fillPaint)
-
-                // Crisp horizontal white & dark center band ("CERTIFIED FRESH" mark)
-                fillPaint.color = Color.parseColor("#FFFFFF")
-                canvas.drawRoundRect(
-                    RectF(cx - 7.8f * s, cy - 2.3f * s, cx + 7.8f * s, cy + 2.3f * s),
-                    1.2f * s, 1.2f * s, fillPaint,
-                )
-                strokePaint.color = Color.parseColor("#111827")
-                strokePaint.strokeWidth = 0.65f * s
-                canvas.drawRoundRect(
-                    RectF(cx - 7.8f * s, cy - 2.3f * s, cx + 7.8f * s, cy + 2.3f * s),
-                    1.2f * s, 1.2f * s, strokePaint,
-                )
-                textPaint.color = Color.parseColor("#D92308")
-                textPaint.textSize = 3.6f * s
-                textPaint.textScaleX = 0.85f
-                val freshW = textPaint.measureText("FRESH").coerceAtLeast(1f)
-                if (freshW > 13.4f * s) {
-                    textPaint.textScaleX = 0.85f * (13.4f * s / freshW)
-                }
-                drawCenteredText(canvas, "FRESH", cx, cy, textPaint)
-            }
-
-            BadgeArt.RT_FRESH -> {
-                val s = w / 16f
-                // Tomato body
-                fillPaint.color = Color.parseColor("#FA320A")
-                canvas.drawOval(RectF(1.3f * s, 4.1f * s, 14.7f * s, 14.9f * s), fillPaint)
-
-                // Subtle glossy specular curve
-                strokePaint.color = Color.parseColor("#FF7A59")
-                strokePaint.strokeWidth = 1.15f * s
-                canvas.drawArc(
-                    RectF(3.2f * s, 5.5f * s, 9.2f * s, 10.6f * s),
-                    195f, 70f, false, strokePaint,
-                )
-
-                // Green 5-leaf calyx
-                drawLeafCrown(canvas, 8.0f * s, 4.3f * s, s, fillPaint)
-            }
-
-            BadgeArt.RT_ROTTEN -> {
-                val s = w / 16f
-                val splat = Path().apply {
-                    moveTo(8.0f * s, 1.4f * s)
-                    cubicTo(9.8f * s, 1.2f * s, 10.5f * s, 3.6f * s, 12.6f * s, 3.0f * s)
-                    cubicTo(14.8f * s, 2.6f * s, 13.4f * s, 5.8f * s, 14.9f * s, 7.5f * s)
-                    cubicTo(15.6f * s, 9.2f * s, 13.2f * s, 10.2f * s, 13.7f * s, 12.6f * s)
-                    cubicTo(13.8f * s, 14.4f * s, 11.1f * s, 12.8f * s, 9.4f * s, 14.4f * s)
-                    cubicTo(7.6f * s, 15.4f * s, 6.5f * s, 13.2f * s, 4.3f * s, 14.1f * s)
-                    cubicTo(2.2f * s, 14.5f * s, 3.4f * s, 11.4f * s, 1.4f * s, 9.8f * s)
-                    cubicTo(0.8f * s, 8.0f * s, 3.2f * s, 7.1f * s, 2.3f * s, 4.8f * s)
-                    cubicTo(2.2f * s, 2.8f * s, 5.2f * s, 4.0f * s, 6.2f * s, 2.0f * s)
-                    close()
-                }
-                fillPaint.color = Color.parseColor("#65B741")
-                canvas.drawPath(splat, fillPaint)
-                strokePaint.color = Color.parseColor("#3F7D20")
-                strokePaint.strokeWidth = 0.8f * s
-                canvas.drawPath(splat, strokePaint)
-
-                // Small droplet spots
-                fillPaint.color = Color.parseColor("#7CE052")
-                canvas.drawCircle(13.8f * s, 2.1f * s, 0.9f * s, fillPaint)
-                canvas.drawCircle(2.0f * s, 13.8f * s, 0.8f * s, fillPaint)
-            }
-
-            BadgeArt.AUDIENCE_VERIFIED_HOT -> {
-                val s = w / 23f
-                val cx = w / 2f
-                val cy = h / 2f
-                // Gold serrated verified halo
-                fillPaint.color = Color.parseColor("#FACC15")
-                canvas.drawCircle(cx, cy, 10.2f * s, fillPaint)
-                fillPaint.color = Color.parseColor("#18181B")
-                canvas.drawCircle(cx, cy, 8.6f * s, fillPaint)
-
-                // Centered crisp popcorn bucket inside verified seal
-                drawPopcornBucket(
-                    canvas = canvas,
-                    offsetX = 3.2f * s,
-                    offsetY = 3.2f * s,
-                    scale = s * 0.97f,
-                    stale = false,
-                    fillPaint = fillPaint,
-                    strokePaint = strokePaint,
-                )
-            }
-
-            BadgeArt.AUDIENCE_HOT -> {
-                val s = w / 16f
-                drawPopcornBucket(
-                    canvas = canvas,
-                    offsetX = 0f,
-                    offsetY = 0f,
-                    scale = s,
-                    stale = false,
-                    fillPaint = fillPaint,
-                    strokePaint = strokePaint,
-                )
-            }
-
-            BadgeArt.AUDIENCE_STALE -> {
-                val s = w / 16f
-                canvas.save()
-                canvas.rotate(-26f, w / 2f, h / 2f)
-                drawPopcornBucket(
-                    canvas = canvas,
-                    offsetX = 0f,
-                    offsetY = 0.6f * s,
-                    scale = s * 0.94f,
-                    stale = true,
-                    fillPaint = fillPaint,
-                    strokePaint = strokePaint,
-                )
-                canvas.restore()
-            }
-
-            BadgeArt.METACRITIC -> {
-                val s = w / 16f
-                val cx = w / 2f
-                val cy = h / 2f
-
-                fillPaint.color = Color.parseColor("#0B1220")
-                canvas.drawCircle(cx, cy, 6.9f * s, fillPaint)
-
-                strokePaint.color = Color.parseColor("#FFCC33")
-                strokePaint.strokeWidth = 1.95f * s
-                canvas.drawCircle(cx, cy, 6.4f * s, strokePaint)
-
-                canvas.save()
-                canvas.rotate(-14f, cx, cy)
-                textPaint.color = Color.parseColor("#FFFFFF")
-                textPaint.textScaleX = 0.96f
-                textPaint.textSize = 10.6f * s
-                drawCenteredText(canvas, "m", cx, cy - 0.3f * s, textPaint)
-                canvas.restore()
-            }
-
-            BadgeArt.LETTERBOXD -> {
-                val s = h / 16f
-                val cy = h / 2f
-                val r = 3.3f * s
-                fillPaint.color = Color.parseColor("#FF8000")
-                canvas.drawCircle(4.1f * s, cy, r, fillPaint)
-                fillPaint.color = Color.parseColor("#00E054")
-                canvas.drawCircle(10.0f * s, cy, r, fillPaint)
-                fillPaint.color = Color.parseColor("#40BCF4")
-                canvas.drawCircle(15.9f * s, cy, r, fillPaint)
-            }
-
-            BadgeArt.MAL -> {
-                val s = h / 16f
-                fillPaint.color = Color.parseColor("#2E51A2")
-                canvas.drawRoundRect(RectF(0f, 0f, w, h), 3.0f * s, 3.0f * s, fillPaint)
-
-                textPaint.color = Color.parseColor("#FFFFFF")
-                textPaint.textScaleX = 0.80f
-                textPaint.textSize = 8.4f * s
-                drawCenteredText(canvas, "MAL", w / 2f, h / 2f, textPaint)
-            }
+        val label = when (art) {
+            BadgeArt.IMDB -> "IMDb"
+            BadgeArt.TMDB -> "TMDB"
+            BadgeArt.TRAKT -> "T"
+            BadgeArt.RT_CERTIFIED_FRESH, BadgeArt.RT_FRESH, BadgeArt.RT_ROTTEN -> "RT"
+            BadgeArt.AUDIENCE_VERIFIED_HOT, BadgeArt.AUDIENCE_HOT, BadgeArt.AUDIENCE_STALE -> "POP"
+            BadgeArt.METACRITIC -> "m"
+            BadgeArt.LETTERBOXD -> "LB"
+            BadgeArt.MAL -> "MAL"
         }
-    }
-
-    private fun drawLeafCrown(canvas: Canvas, cx: Float, cy: Float, s: Float, paint: Paint) {
-        paint.color = Color.parseColor("#22C55E")
-        val leaves = Path().apply {
-            // Left leaf
-            moveTo(cx, cy + 0.5f * s)
-            quadTo(cx - 2.6f * s, cy - 1.2f * s, cx - 4.0f * s, cy + 0.6f * s)
-            quadTo(cx - 1.8f * s, cy + 1.5f * s, cx, cy + 0.5f * s)
-            // Right leaf
-            moveTo(cx, cy + 0.5f * s)
-            quadTo(cx + 2.6f * s, cy - 1.2f * s, cx + 4.0f * s, cy + 0.6f * s)
-            quadTo(cx + 1.8f * s, cy + 1.5f * s, cx, cy + 0.5f * s)
-            // Upper-left & upper-right leaves + tiny stem
-            moveTo(cx, cy + 0.3f * s)
-            quadTo(cx - 1.8f * s, cy - 2.5f * s, cx - 2.8f * s, cy - 1.8f * s)
-            quadTo(cx - 0.8f * s, cy - 0.4f * s, cx, cy + 0.3f * s)
-            moveTo(cx, cy + 0.3f * s)
-            quadTo(cx + 1.8f * s, cy - 2.5f * s, cx + 2.8f * s, cy - 1.8f * s)
-            quadTo(cx + 0.8f * s, cy - 0.4f * s, cx, cy + 0.3f * s)
-        }
-        canvas.drawPath(leaves, paint)
-
-        // Center tiny dark green stem
-        paint.color = Color.parseColor("#16A34A")
-        canvas.drawRoundRect(
-            RectF(cx - 0.65f * s, cy - 3.0f * s, cx + 0.65f * s, cy + 0.6f * s),
-            0.5f * s, 0.5f * s, paint,
+        fillPaint.color = Color.parseColor(
+            when (art) {
+                BadgeArt.IMDB -> "#F5C518"
+                BadgeArt.TMDB -> "#01B4E4"
+                BadgeArt.TRAKT -> "#ED1C24"
+                BadgeArt.RT_ROTTEN, BadgeArt.AUDIENCE_STALE -> "#0AC855"
+                BadgeArt.RT_CERTIFIED_FRESH, BadgeArt.RT_FRESH,
+                BadgeArt.AUDIENCE_VERIFIED_HOT, BadgeArt.AUDIENCE_HOT -> "#FA320A"
+                BadgeArt.METACRITIC -> "#0B1220"
+                BadgeArt.LETTERBOXD -> "#00E054"
+                BadgeArt.MAL -> "#2E51A2"
+            },
         )
-    }
-
-    private fun drawPopcornBucket(
-        canvas: Canvas,
-        offsetX: Float,
-        offsetY: Float,
-        scale: Float,
-        stale: Boolean,
-        fillPaint: Paint,
-        strokePaint: Paint,
-    ) {
-        canvas.save()
-        canvas.translate(offsetX, offsetY)
-
-        // Overflowing popcorn puffs on top
-        val puffLight = Color.parseColor(if (stale) "#BEF264" else "#FEF08A")
-        val puffMid = Color.parseColor(if (stale) "#84CC16" else "#FDE047")
-        val puffDark = Color.parseColor(if (stale) "#65A30D" else "#FACC15")
-
-        fillPaint.color = puffDark
-        canvas.drawCircle(5.0f * scale, 4.6f * scale, 2.2f * scale, fillPaint)
-        canvas.drawCircle(11.0f * scale, 4.6f * scale, 2.2f * scale, fillPaint)
-        fillPaint.color = puffMid
-        canvas.drawCircle(8.0f * scale, 3.4f * scale, 2.6f * scale, fillPaint)
-        fillPaint.color = puffLight
-        canvas.drawCircle(6.2f * scale, 3.9f * scale, 1.8f * scale, fillPaint)
-        canvas.drawCircle(9.8f * scale, 4.0f * scale, 1.7f * scale, fillPaint)
-
-        // Trapezoidal bucket body
-        val bucketPath = Path().apply {
-            moveTo(2.9f * scale, 5.6f * scale)
-            lineTo(13.1f * scale, 5.6f * scale)
-            lineTo(11.5f * scale, 14.8f * scale)
-            lineTo(4.5f * scale, 14.8f * scale)
-            close()
+        canvas.drawRoundRect(RectF(0f, 0f, w, h), h * 0.22f, h * 0.22f, fillPaint)
+        if (art == BadgeArt.IMDB) {
+            textPaint.color = Color.BLACK
         }
-        fillPaint.color = Color.parseColor(if (stale) "#ECFCCB" else "#FFFFFF")
-        canvas.drawPath(bucketPath, fillPaint)
-
-        // Red (or green when stale) vertical tapered stripes clipped inside bucket
-        canvas.save()
-        canvas.clipPath(bucketPath)
-        fillPaint.color = Color.parseColor(if (stale) "#65B741" else "#FA320A")
-        val leftStripe = Path().apply {
-            moveTo(3.0f * scale, 5.6f * scale)
-            lineTo(5.1f * scale, 5.6f * scale)
-            lineTo(5.8f * scale, 14.8f * scale)
-            lineTo(4.1f * scale, 14.8f * scale)
-            close()
-        }
-        val midStripe = Path().apply {
-            moveTo(7.1f * scale, 5.6f * scale)
-            lineTo(8.9f * scale, 5.6f * scale)
-            lineTo(8.7f * scale, 14.8f * scale)
-            lineTo(7.3f * scale, 14.8f * scale)
-            close()
-        }
-        val rightStripe = Path().apply {
-            moveTo(10.9f * scale, 5.6f * scale)
-            lineTo(13.0f * scale, 5.6f * scale)
-            lineTo(11.9f * scale, 14.8f * scale)
-            lineTo(10.2f * scale, 14.8f * scale)
-            close()
-        }
-        canvas.drawPath(leftStripe, fillPaint)
-        canvas.drawPath(midStripe, fillPaint)
-        canvas.drawPath(rightStripe, fillPaint)
-        canvas.restore()
-
-        strokePaint.color = Color.parseColor(if (stale) "#4D7C0F" else "#DC2626")
-        strokePaint.strokeWidth = 0.65f * scale
-        canvas.drawPath(bucketPath, strokePaint)
-
-        canvas.restore()
+        drawCenteredText(canvas, label, w / 2f, h / 2f, textPaint)
     }
 }
 

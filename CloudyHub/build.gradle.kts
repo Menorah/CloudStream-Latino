@@ -1,4 +1,8 @@
-version = 4
+version = 5
+
+android {
+    namespace = "com.menorah.cloudyhub"
+}
 
 dependencies {
     compileOnly("androidx.fragment:fragment:1.8.5")
@@ -11,6 +15,7 @@ cloudstream {
     description = "Meta-catálogo TMDB + MDBList con canales por servicio de streaming (Netflix, Disney+, Max, Prime Video, Apple TV+, Paramount+, Crunchyroll), filtro de audio y enlaces desde tus complementos ya instalados."
     authors = listOf("Menorah")
     status = 1
+    requiresResources = true
     tvTypes = listOf("Movie", "TvSeries", "Anime", "AnimeMovie")
     language = "mx"
     iconUrl = "https://raw.githubusercontent.com/Menorah/Cloudy-Latino/main/assets/icons/cloudyhub.png"

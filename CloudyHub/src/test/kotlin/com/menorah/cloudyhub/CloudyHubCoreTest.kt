@@ -520,4 +520,46 @@ class CloudyHubCoreTest {
         assertTrue(legacySettings.showTitleLogos)
         assertTrue(legacySettings.showTrailers)
     }
+
+    @Test
+    fun `all rating badge variants map to valid bundled png assets`() {
+        val cases = listOf(
+            CloudyHubRatingBadge(RatingSource.IMDB, "8.7", 8.7) to "cloudyhub_rating_imdb",
+            CloudyHubRatingBadge(RatingSource.TMDB, "83", 83.0) to "cloudyhub_rating_tmdb",
+            CloudyHubRatingBadge(RatingSource.TRAKT, "84", 84.0) to "cloudyhub_rating_trakt",
+            CloudyHubRatingBadge(RatingSource.ROTTEN_TOMATOES, "83%", 83.0, RtBadgeVariant.CERTIFIED_FRESH) to "cloudyhub_rating_rt_certified_fresh",
+            CloudyHubRatingBadge(RatingSource.ROTTEN_TOMATOES, "70%", 70.0, RtBadgeVariant.FRESH) to "cloudyhub_rating_rt_fresh",
+            CloudyHubRatingBadge(RatingSource.ROTTEN_TOMATOES, "42%", 42.0, RtBadgeVariant.ROTTEN) to "cloudyhub_rating_rt_rotten",
+            CloudyHubRatingBadge(RatingSource.AUDIENCE, "94%", 94.0, RtBadgeVariant.VERIFIED_HOT) to "cloudyhub_rating_audience_verified_hot",
+            CloudyHubRatingBadge(RatingSource.AUDIENCE, "80%", 80.0, RtBadgeVariant.HOT) to "cloudyhub_rating_audience_hot",
+            CloudyHubRatingBadge(RatingSource.AUDIENCE, "45%", 45.0, RtBadgeVariant.STALE) to "cloudyhub_rating_audience_stale",
+            CloudyHubRatingBadge(RatingSource.METACRITIC, "74", 74.0) to "cloudyhub_rating_metacritic",
+            CloudyHubRatingBadge(RatingSource.LETTERBOXD, "4.1", 4.1) to "cloudyhub_rating_letterboxd",
+            CloudyHubRatingBadge(RatingSource.MAL, "8.6", 8.6) to "cloudyhub_rating_mal",
+        )
+
+        val expected = CloudyHubRatingBadges.expectedResourceNames()
+        assertEquals(12, expected.size)
+
+        val resDir = java.io.File("src/main/res/drawable-nodpi").let { direct ->
+            if (direct.isDirectory) direct else java.io.File("CloudyHub/src/main/res/drawable-nodpi")
+        }
+        assertTrue("Missing drawable-nodpi directory: ${resDir.absolutePath}", resDir.isDirectory)
+
+        for ((badge, resName) in cases) {
+            assertEquals(resName, CloudyHubRatingBadges.resolveResourceName(badge))
+            assertTrue(resName in expected)
+            val pngFile = java.io.File(resDir, "$resName.png")
+            assertTrue("Missing bundled PNG ${pngFile.path}", pngFile.isFile)
+            val header = pngFile.inputStream().use { input ->
+                ByteArray(8).also { buf -> input.read(buf) }
+            }
+            // Standard PNG magic signature: 89 50 4E 47 0D 0A 1A 0A
+            assertEquals(0x89.toByte(), header[0])
+            assertEquals(0x50.toByte(), header[1])
+            assertEquals(0x4E.toByte(), header[2])
+            assertEquals(0x47.toByte(), header[3])
+            assertTrue("${pngFile.name} unexpectedly small", pngFile.length() > 1_000L)
+        }
+    }
 }
