@@ -75,6 +75,8 @@ internal object CloudyHubSettingsDialog {
             var selectedLang = working.normalizedLanguage()
             var selectedRegion = working.normalizedRegion()
             var showMdblistBadges = working.showMdblistBadges
+            var showTitleLogos = working.showTitleLogos
+            var showTrailers = working.showTrailers
             var primaryScore = working.primaryScoreEnum()
 
             val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
@@ -580,11 +582,11 @@ internal object CloudyHubSettingsDialog {
             audioContent.addView(prefAudioRow)
             body.addView(audioSection.card)
 
-            // ── SECTION 5: TMDB & MDBLIST API ──────────────────────────────────────────
+            // ── SECTION 5: TMDB, LOGOS, TRAILERS & MDBLIST ─────────────────────────────
             val apiSection = buildCollapsibleCard(
                 activity,
-                title = "5. TMDB API & MDBList Ratings",
-                subtitle = "Personaliza tu clave de TMDB, idioma/región del catálogo y añade calificaciones de IMDb, Rotten Tomatoes, Metacritic y Letterboxd con MDBList.",
+                title = "5. TMDB, Logos, Tráilers y MDBList",
+                subtitle = "Personaliza tu clave de TMDB, idioma/región, logos estilizados (ClearLogo), tráilers y barra de calificaciones de IMDb, Rotten Tomatoes, Metacritic y Letterboxd.",
                 expandedInitially = false,
             )
             val apiContent = apiSection.content
@@ -648,22 +650,50 @@ internal object CloudyHubSettingsDialog {
             )
             apiContent.addView(mdbInput)
 
+            apiContent.addView(sectionLabel(activity, "Apariencia en inicio y ficha de títulos:"))
             val mdbToggleRow = horizontalWrapRow(activity)
-            lateinit var mdbBadgesBtn: Button
-            mdbBadgesBtn = pillButton(
-                activity,
-                if (showMdblistBadges) "✓ Mostrar barra visual de ratings (estilo Nuvio)" else "✗ Ocultar barra de ratings",
-                if (showMdblistBadges) BG_CHIP_ON else BG_CHIP_OFF,
-                padHDp = 10,
-                padVDp = 6,
-            ).apply {
-                setOnClickListener {
-                    showMdblistBadges = !showMdblistBadges
-                    text = if (showMdblistBadges) "✓ Mostrar barra visual de ratings (estilo Nuvio)" else "✗ Ocultar barra de ratings"
-                    background = selectablePill(activity, if (showMdblistBadges) BG_CHIP_ON else BG_CHIP_OFF, 8)
+
+            fun addVisualToggle(
+                onLabel: String,
+                offLabel: String,
+                initial: Boolean,
+                onChange: (Boolean) -> Unit,
+            ) {
+                var state = initial
+                val btn = pillButton(
+                    activity,
+                    if (state) onLabel else offLabel,
+                    if (state) BG_CHIP_ON else BG_CHIP_OFF,
+                    padHDp = 10,
+                    padVDp = 6,
+                )
+                btn.setOnClickListener {
+                    state = !state
+                    onChange(state)
+                    btn.text = if (state) onLabel else offLabel
+                    btn.background = selectablePill(activity, if (state) BG_CHIP_ON else BG_CHIP_OFF, 8)
                 }
+                mdbToggleRow.addView(btn)
             }
-            mdbToggleRow.addView(mdbBadgesBtn)
+
+            addVisualToggle(
+                onLabel = "✓ Logos estilizados de títulos (ClearLogo)",
+                offLabel = "✗ Ocultar logos de títulos (solo texto)",
+                initial = showTitleLogos,
+            ) { showTitleLogos = it }
+
+            addVisualToggle(
+                onLabel = "✓ Tráilers activos en ficha del título",
+                offLabel = "✗ Desactivar tráilers en ficha del título",
+                initial = showTrailers,
+            ) { showTrailers = it }
+
+            addVisualToggle(
+                onLabel = "✓ Mostrar barra visual de ratings (estilo Nuvio)",
+                offLabel = "✗ Ocultar barra de ratings",
+                initial = showMdblistBadges,
+            ) { showMdblistBadges = it }
+
             apiContent.addView(mdbToggleRow)
 
             apiContent.addView(sectionLabel(activity, "Puntuación principal en la tarjeta:"))
@@ -717,6 +747,8 @@ internal object CloudyHubSettingsDialog {
                     mdblistApiKey = mdbInput.text?.toString().orEmpty(),
                     mdblistPrimaryScore = primaryScore.id,
                     showMdblistBadges = showMdblistBadges,
+                    showTitleLogos = showTitleLogos,
+                    showTrailers = showTrailers,
                     enabledCategories = selectedCategories.toSet(),
                     enabledServices = selectedServices.toSet(),
                     allowLatino = allowLatino,

@@ -449,4 +449,75 @@ class CloudyHubCoreTest {
             ),
         )
     }
+
+    @Test
+    fun `tmdb logo parser prefers localized raster logos, converts svg fallback, and falls back to metahub`() {
+        val localizedJson = """
+            {
+              "id": 42009,
+              "name": "Black Mirror",
+              "external_ids": { "imdb_id": "tt2085059" },
+              "images": {
+                "logos": [
+                  { "file_path": "/neutral.png", "iso_639_1": null, "width": 800, "vote_average": 5.5 },
+                  { "file_path": "/en_high.png", "iso_639_1": "en", "width": 900, "vote_average": 5.9 },
+                  { "file_path": "/es_svg.svg", "iso_639_1": "es", "width": 700, "vote_average": 5.8 },
+                  { "file_path": "/es_png.png", "iso_639_1": "es", "width": 650, "vote_average": 5.2 },
+                  { "file_path": "/es_mx.png", "iso_639_1": "es", "iso_3166_1": "MX", "width": 600, "vote_average": 5.0 }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        // Region match (es-MX) beats generic es, which beats en, and raster beats svg
+        val mxDetail = CloudyHubParsers.parseTmdbDetail(localizedJson, "tv", language = "es-MX", region = "MX")
+        assertEquals("https://image.tmdb.org/t/p/w500/es_mx.png", mxDetail?.logoUrl)
+
+        val esDetail = CloudyHubParsers.parseTmdbDetail(localizedJson, "tv", language = "es-MX", region = "AR")
+        assertEquals("https://image.tmdb.org/t/p/w500/es_png.png", esDetail?.logoUrl)
+
+        val disabledLogo = CloudyHubParsers.parseTmdbDetail(
+            localizedJson,
+            "tv",
+            language = "es-MX",
+            region = "MX",
+            includeTitleLogo = false,
+        )
+        assertNull(disabledLogo?.logoUrl)
+
+        // SVG-only logo rewrites .svg -> .png for TMDB raster delivery
+        val svgOnlyJson = """
+            {
+              "id": 100,
+              "title": "Test",
+              "images": {
+                "logos": [
+                  { "file_path": "/vector_only.svg", "iso_639_1": "en", "width": 500, "vote_average": 5.0 }
+                ]
+              }
+            }
+        """.trimIndent()
+        val svgDetail = CloudyHubParsers.parseTmdbDetail(svgOnlyJson, "movie", language = "es-MX", region = "MX")
+        assertEquals("https://image.tmdb.org/t/p/w500/vector_only.png", svgDetail?.logoUrl)
+
+        // Missing TMDB logos falls back to Metahub when IMDb ID is present
+        val noTmdbLogosJson = """
+            {
+              "id": 101,
+              "title": "Fallback Movie",
+              "imdb_id": "tt0133093",
+              "images": { "logos": [] }
+            }
+        """.trimIndent()
+        val metahubDetail = CloudyHubParsers.parseTmdbDetail(noTmdbLogosJson, "movie")
+        assertEquals("https://images.metahub.space/logo/medium/tt0133093/img", metahubDetail?.logoUrl)
+
+        // Legacy saved settings default both showTitleLogos and showTrailers to true
+        val legacySettings = CloudyHubJson.mapper.readValue(
+            """{"tmdbLanguage":"es-MX","showMdblistBadges":true}""",
+            CloudyHubSettings::class.java,
+        )
+        assertTrue(legacySettings.showTitleLogos)
+        assertTrue(legacySettings.showTrailers)
+    }
 }

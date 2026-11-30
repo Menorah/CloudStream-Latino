@@ -211,6 +211,8 @@ data class CloudyHubSettings(
     val mdblistApiKey: String = "",
     val mdblistPrimaryScore: String = PrimaryScoreSource.AUTO.id,
     val showMdblistBadges: Boolean = true,
+    val showTitleLogos: Boolean = true,
+    val showTrailers: Boolean = true,
     val enabledCategories: Set<String> = HomeCategory.defaultEnabledIds(),
     val enabledServices: Set<String> = StreamingService.defaultEnabledIds(),
     val allowLatino: Boolean = true,

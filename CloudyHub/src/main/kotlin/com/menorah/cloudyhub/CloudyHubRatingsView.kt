@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -15,12 +16,17 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewParent
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -30,10 +36,17 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import com.lagradost.cloudstream3.CommonActivity
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Collections
 import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -44,6 +57,7 @@ data class CloudyHubRatingSnapshot(
     val year: Int?,
     val badges: List<CloudyHubRatingBadge>,
     val plainOverview: String?,
+    val logoUrl: String? = null,
     val updatedAtMs: Long = System.currentTimeMillis(),
 )
 
@@ -583,8 +597,235 @@ internal object CloudyHubRatingBadges {
     }
 }
 
+internal object PanelsGestureObserverBridge {
+    @Volatile
+    private var initAttempted = false
+
+    @Volatile
+    private var observerInstance: Any? = null
+
+    @Volatile
+    private var registerMethod: Method? = null
+
+    @Volatile
+    private var unregisterMethod: Method? = null
+
+    private fun ensureInit(classLoader: ClassLoader?) {
+        if (initAttempted) return
+        synchronized(this) {
+            if (initAttempted) return
+            initAttempted = true
+            runCatching {
+                val cl = classLoader ?: PanelsGestureObserverBridge::class.java.classLoader
+                val providerCls = Class.forName("com.discord.panels.PanelsChildGestureRegionObserver\$Provider", false, cl)
+                val getMethod = providerCls.getMethod("get")
+                val receiver = if (Modifier.isStatic(getMethod.modifiers)) {
+                    null
+                } else {
+                    providerCls.getField("INSTANCE").get(null)
+                }
+                val obs = getMethod.invoke(receiver) ?: return
+                val obsCls = obs.javaClass
+                registerMethod = obsCls.getMethod("register", View::class.java)
+                unregisterMethod = obsCls.getMethod("unregister", View::class.java)
+                observerInstance = obs
+            }
+        }
+    }
+
+    fun register(view: View) {
+        ensureInit(view.context?.classLoader)
+        val obs = observerInstance ?: return
+        runCatching { registerMethod?.invoke(obs, view) }
+    }
+
+    fun unregister(view: View) {
+        val obs = observerInstance ?: return
+        runCatching { unregisterMethod?.invoke(obs, view) }
+    }
+}
+
+private class RatingsHorizontalScrollView(context: Context) : HorizontalScrollView(context) {
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var gestureLockedHorizontal = false
+    private var registeredWithPanels = false
+
+    fun canScrollAnyDirection(): Boolean = canScrollHorizontally(-1) || canScrollHorizontally(1)
+
+    fun refreshPanelGestureRegistration() {
+        val shouldRegister = isAttachedToWindow && visibility == View.VISIBLE && canScrollAnyDirection()
+        if (shouldRegister) {
+            PanelsGestureObserverBridge.register(this)
+            registeredWithPanels = true
+        } else if (registeredWithPanels) {
+            PanelsGestureObserverBridge.unregister(this)
+            registeredWithPanels = false
+        }
+    }
+
+    private fun disallowAllParents(disallow: Boolean) {
+        var p: ViewParent? = parent
+        while (p != null) {
+            p.requestDisallowInterceptTouchEvent(disallow)
+            p = p.parent
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post { refreshPanelGestureRegistration() }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (registeredWithPanels) {
+            PanelsGestureObserverBridge.unregister(this)
+            registeredWithPanels = false
+        }
+        super.onDetachedFromWindow()
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        post { refreshPanelGestureRegistration() }
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != View.VISIBLE && registeredWithPanels) {
+            PanelsGestureObserverBridge.unregister(this)
+            registeredWithPanels = false
+        } else if (visibility == View.VISIBLE) {
+            post { refreshPanelGestureRegistration() }
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                gestureLockedHorizontal = false
+                if (canScrollAnyDirection()) {
+                    disallowAllParents(true)
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (canScrollAnyDirection() && !gestureLockedHorizontal) {
+                    val dx = abs(ev.x - downX)
+                    val dy = abs(ev.y - downY)
+                    if (dx > touchSlop && dx >= dy) {
+                        gestureLockedHorizontal = true
+                        disallowAllParents(true)
+                    } else if (dy > touchSlop && dy > dx * 1.15f) {
+                        disallowAllParents(false)
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                gestureLockedHorizontal = false
+                disallowAllParents(false)
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && canScrollAnyDirection()) {
+            disallowAllParents(true)
+        }
+        return super.onInterceptTouchEvent(ev)
+    }
+}
+
+internal object CloudyHubLogoBitmapCache {
+    private const val MAX_CACHE = 32
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newFixedThreadPool(2)
+
+    private val cache = object : LinkedHashMap<String, Bitmap>(MAX_CACHE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean =
+            size > MAX_CACHE
+    }
+    private val failedUrls = Collections.synchronizedSet(HashSet<String>())
+    private val inFlight = ConcurrentHashMap<String, MutableList<(Bitmap?) -> Unit>>()
+
+    @Synchronized
+    fun getCached(url: String): Bitmap? = cache[url]
+
+    fun isFailed(url: String): Boolean = url in failedUrls
+
+    fun fetchAsync(url: String, onReady: (Bitmap?) -> Unit) {
+        getCached(url)?.let {
+            onReady(it)
+            return
+        }
+        if (isFailed(url)) {
+            onReady(null)
+            return
+        }
+
+        var shouldStart = false
+        val callbacks = inFlight.getOrPut(url) {
+            shouldStart = true
+            Collections.synchronizedList(mutableListOf())
+        }
+        callbacks.add(onReady)
+        if (!shouldStart) return
+
+        executor.execute {
+            val bmp = runCatching { downloadBitmap(url) }.getOrNull()
+            if (bmp != null) {
+                synchronized(this@CloudyHubLogoBitmapCache) {
+                    cache[url] = bmp
+                }
+            } else {
+                failedUrls.add(url)
+            }
+            val pending = inFlight.remove(url)?.toList().orEmpty()
+            mainHandler.post {
+                for (cb in pending) {
+                    cb(bmp)
+                }
+            }
+        }
+    }
+
+    private fun downloadBitmap(urlStr: String): Bitmap? {
+        val conn = (URL(urlStr).openConnection() as? HttpURLConnection) ?: return null
+        conn.connectTimeout = 8_000
+        conn.readTimeout = 8_000
+        conn.instanceFollowRedirects = true
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+        return try {
+            if (conn.responseCode !in 200..299) return null
+            val bytes = conn.inputStream.use { it.readBytes() }
+            if (bytes.isEmpty()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > 720) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        cache.clear()
+        failedUrls.clear()
+        inFlight.clear()
+    }
+}
+
 object CloudyHubRatingsOverlayInstaller {
     private const val ROW_TAG = "cloudyhub_nuvio_ratings_row"
+    private const val TITLE_LOGO_TAG = "cloudyhub_inline_title_logo"
 
     @Volatile
     private var appRef: Application? = null
@@ -594,6 +835,8 @@ object CloudyHubRatingsOverlayInstaller {
 
     private val registeredActivities = WeakHashMap<FragmentActivity, FragmentManager.FragmentLifecycleCallbacks>()
     private val hookedTextViews = WeakHashMap<TextView, Boolean>()
+    private val hookedLogoObservers = WeakHashMap<View, Boolean>()
+    private val inlineLogoRenderedUrls = WeakHashMap<ImageView, String>()
 
     @Synchronized
     fun install(context: Context) {
@@ -659,6 +902,9 @@ object CloudyHubRatingsOverlayInstaller {
         }
         registeredActivities.clear()
         hookedTextViews.clear()
+        hookedLogoObservers.clear()
+        inlineLogoRenderedUrls.clear()
+        CloudyHubLogoBitmapCache.clear()
         CloudyHubRatingRegistry.clear()
     }
 
@@ -761,8 +1007,27 @@ object CloudyHubRatingsOverlayInstaller {
             }
         }
         descView.addTextChangedListener(watcher)
+
+        val watermarkView = findViewByIdName(rootView, "background_poster_watermark_badge")
+            ?: findViewByIdName(rootView, "background_poster_watermark_badge_holder")
+        val titleView = findViewByIdName(rootView, "result_title") as? TextView
+        attachLogoSyncObserver(watermarkView, fragment, rootView)
+        attachLogoSyncObserver(titleView, fragment, rootView)
+
         rootView.post {
             syncOverlay(fragment, rootView)
+        }
+    }
+
+    private fun attachLogoSyncObserver(target: View?, fragment: Fragment, rootView: View) {
+        if (target == null || hookedLogoObservers[target] == true) return
+        hookedLogoObservers[target] = true
+        target.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            rootView.post {
+                if (fragment.isAdded && fragment.view === rootView) {
+                    syncOverlay(fragment, rootView)
+                }
+            }
         }
     }
 
@@ -770,11 +1035,14 @@ object CloudyHubRatingsOverlayInstaller {
         val descView = findViewByIdName(rootView, "result_description") as? TextView ?: return
         val siteView = findViewByIdName(rootView, "result_meta_site") as? TextView
         val titleView = findViewByIdName(rootView, "result_title") as? TextView
+        val watermarkView = findViewByIdName(rootView, "background_poster_watermark_badge")
+            ?: findViewByIdName(rootView, "background_poster_watermark_badge_holder")
 
         val activeApiName = siteView?.text?.toString()?.takeIf { it.isNotBlank() }
             ?: fragment.arguments?.getString("apiName")
         if (!CloudyHubSettings.isSelfProviderName(activeApiName)) {
             hideRatingsRow(rootView)
+            hideInlineTitleLogo(rootView, titleView, watermarkView)
             return
         }
 
@@ -783,13 +1051,99 @@ object CloudyHubRatingsOverlayInstaller {
             ?: fragment.arguments?.getString("name")
         val snapshot = CloudyHubRatingRegistry.find(argUrl, titleText)
 
-        if (snapshot == null || snapshot.badges.isEmpty()) {
+        if (snapshot == null) {
             hideRatingsRow(rootView)
+            hideInlineTitleLogo(rootView, titleView, watermarkView)
             return
         }
 
-        renderRatingsRowAbove(descView, snapshot)
-        applyCleanSynopsis(descView, snapshot)
+        if (snapshot.badges.isEmpty()) {
+            hideRatingsRow(rootView)
+        } else {
+            renderRatingsRowAbove(descView, snapshot)
+            applyCleanSynopsis(descView, snapshot)
+        }
+
+        syncTitleLogoOverlay(fragment, rootView, titleView, watermarkView, snapshot)
+    }
+
+    private fun hideInlineTitleLogo(rootView: View, titleView: TextView?, watermarkView: View?) {
+        rootView.findViewWithTag<ImageView>(TITLE_LOGO_TAG)?.let { logoIv ->
+            logoIv.visibility = View.GONE
+        }
+        if (titleView != null && watermarkView?.visibility != View.VISIBLE && titleView.visibility != View.VISIBLE) {
+            titleView.visibility = View.VISIBLE
+        }
+    }
+
+    private fun syncTitleLogoOverlay(
+        fragment: Fragment,
+        rootView: View,
+        titleView: TextView?,
+        watermarkView: View?,
+        snapshot: CloudyHubRatingSnapshot,
+    ) {
+        val logoUrl = snapshot.logoUrl
+        // If native backdrop watermark is visible (e.g. trailers disabled / TV / no trailer), do not duplicate
+        if (logoUrl.isNullOrBlank() || titleView == null || watermarkView?.visibility == View.VISIBLE) {
+            hideInlineTitleLogo(rootView, titleView, watermarkView)
+            return
+        }
+
+        val cachedBmp = CloudyHubLogoBitmapCache.getCached(logoUrl)
+        if (cachedBmp != null) {
+            renderInlineTitleLogo(titleView, logoUrl, cachedBmp)
+            return
+        }
+
+        hideInlineTitleLogo(rootView, titleView, watermarkView)
+        if (!CloudyHubLogoBitmapCache.isFailed(logoUrl)) {
+            CloudyHubLogoBitmapCache.fetchAsync(logoUrl) { bmp ->
+                if (bmp != null && fragment.isAdded && fragment.view === rootView) {
+                    syncOverlay(fragment, rootView)
+                }
+            }
+        }
+    }
+
+    private fun renderInlineTitleLogo(titleView: TextView, logoUrl: String, bitmap: Bitmap) {
+        val parent = titleView.parent as? ViewGroup ?: return
+        val ctx = titleView.context ?: return
+        val density = ctx.resources.displayMetrics.density
+
+        val existing = parent.findViewWithTag<ImageView>(TITLE_LOGO_TAG)
+        val logoIv = existing ?: ImageView(ctx).apply {
+            tag = TITLE_LOGO_TAG
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_START
+            maxWidth = dp(density, 230f)
+            maxHeight = dp(density, 52f)
+            minimumHeight = dp(density, 28f)
+            isFocusable = false
+            isClickable = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(density, 6f)
+            }
+        }
+
+        if (inlineLogoRenderedUrls[logoIv] != logoUrl) {
+            logoIv.setImageBitmap(bitmap)
+            inlineLogoRenderedUrls[logoIv] = logoUrl
+        }
+        logoIv.contentDescription = titleView.text
+        logoIv.visibility = View.VISIBLE
+
+        if (existing == null) {
+            val idx = parent.indexOfChild(titleView).coerceAtLeast(0)
+            parent.addView(logoIv, idx)
+        }
+
+        if (titleView.visibility != View.GONE) {
+            titleView.visibility = View.GONE
+        }
     }
 
     private fun findTargetContainerAndIndex(descView: TextView): Pair<ViewGroup, Int>? {
@@ -809,6 +1163,7 @@ object CloudyHubRatingsOverlayInstaller {
     private fun hideRatingsRow(rootView: View) {
         rootView.findViewWithTag<View>(ROW_TAG)?.let { existing ->
             existing.visibility = View.GONE
+            (existing as? RatingsHorizontalScrollView)?.refreshPanelGestureRegistration()
         }
     }
 
@@ -831,14 +1186,15 @@ object CloudyHubRatingsOverlayInstaller {
             }
         }
 
-        val existing = container.findViewWithTag<HorizontalScrollView>(ROW_TAG)
+        val existing = container.findViewWithTag<RatingsHorizontalScrollView>(ROW_TAG)
         val existingInner = existing?.getChildAt(0)
         if (existing != null && existingInner?.tag == stateSignature) {
             existing.visibility = View.VISIBLE
+            existing.post { existing.refreshPanelGestureRegistration() }
             return
         }
 
-        val rowScroll = existing ?: HorizontalScrollView(ctx).apply {
+        val rowScroll = existing ?: RatingsHorizontalScrollView(ctx).apply {
             tag = ROW_TAG
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -865,6 +1221,7 @@ object CloudyHubRatingsOverlayInstaller {
             gravity = Gravity.CENTER_VERTICAL
             isFocusable = false
             isFocusableInTouchMode = false
+            setPadding(0, 0, dp(density, 8f), 0)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -924,6 +1281,7 @@ object CloudyHubRatingsOverlayInstaller {
         if (existing == null) {
             container.addView(rowScroll, anchorIndex.coerceAtLeast(0))
         }
+        rowScroll.post { rowScroll.refreshPanelGestureRegistration() }
     }
 
     private fun applyCleanSynopsis(descView: TextView, snapshot: CloudyHubRatingSnapshot) {

@@ -151,6 +151,8 @@ abstract class BaseCloudyHubProvider(
             emptyList()
         }
 
+        val resolvedLogoUrl = if (settings.showTitleLogos) info.logoUrl else null
+
         CloudyHubRatingRegistry.put(
             CloudyHubRatingSnapshot(
                 canonicalUrl = canonicalUrl,
@@ -158,6 +160,7 @@ abstract class BaseCloudyHubProvider(
                 year = info.year,
                 badges = badges,
                 plainOverview = info.overview,
+                logoUrl = resolvedLogoUrl,
             ),
         )
 
@@ -200,6 +203,7 @@ abstract class BaseCloudyHubProvider(
             newMovieLoadResponse(info.title, canonicalUrl, tvType, dataJson) {
                 this.posterUrl = info.posterUrl
                 this.backgroundPosterUrl = info.backdropUrl ?: info.posterUrl
+                this.logoUrl = resolvedLogoUrl
                 this.year = info.year
                 this.plot = composedPlot
                 this.tags = combinedTags
@@ -209,7 +213,9 @@ abstract class BaseCloudyHubProvider(
                 this.recommendations = recList
                 addImdbId(info.imdbId)
                 addTMDbId(info.id.toString())
-                addTrailer(info.trailerUrls)
+                if (settings.showTrailers) {
+                    addTrailer(info.trailerUrls)
+                }
                 if (actorsList.isNotEmpty()) this.actors = actorsList
             }
         } else {
@@ -260,6 +266,7 @@ abstract class BaseCloudyHubProvider(
                 this.comingSoon = csEpisodes.isEmpty()
                 this.posterUrl = info.posterUrl
                 this.backgroundPosterUrl = info.backdropUrl ?: info.posterUrl
+                this.logoUrl = resolvedLogoUrl
                 this.year = info.year
                 this.plot = composedPlot
                 this.tags = combinedTags
@@ -275,7 +282,9 @@ abstract class BaseCloudyHubProvider(
                 this.recommendations = recList
                 addImdbId(info.imdbId)
                 addTMDbId(info.id.toString())
-                addTrailer(info.trailerUrls)
+                if (settings.showTrailers) {
+                    addTrailer(info.trailerUrls)
+                }
                 if (actorsList.isNotEmpty()) this.actors = actorsList
             }
         }

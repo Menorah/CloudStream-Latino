@@ -91,6 +91,7 @@ data class TmdbDetailInfo(
     val overview: String?,
     val posterUrl: String?,
     val backdropUrl: String?,
+    val logoUrl: String? = null,
     val year: Int?,
     val runtimeMinutes: Int?,
     val voteAverage: Double?,
@@ -349,6 +350,95 @@ object CloudyHubParsers {
         return (if (original) TMDB_IMG_ORIGINAL else TMDB_IMG_W500) + normalized
     }
 
+    fun tmdbImageLanguages(language: String, region: String): String {
+        val langNorm = language.trim().replace('_', '-')
+        val langBase = langNorm.substringBefore('-').lowercase(Locale.ROOT).ifBlank { "es" }
+        val reg = region.trim().uppercase(Locale.ROOT)
+        val regionalTag = if (reg.length == 2) "$langBase-$reg" else langNorm
+        return listOf(langBase, regionalTag, langNorm, "es", "en", "null")
+            .distinct()
+            .joinToString(",")
+    }
+
+    fun parseBestLogoUrl(
+        root: JsonNode,
+        language: String = CloudyHubSettings.DEFAULT_TMDB_LANGUAGE,
+        region: String = CloudyHubSettings.DEFAULT_TMDB_REGION,
+        imdbId: String? = null,
+        allowMetahubFallback: Boolean = true,
+    ): String? {
+        val logosNode = root.path("images").path("logos")
+        val langBase = language.trim().substringBefore('-').lowercase(Locale.ROOT).ifBlank { "es" }
+        val regUpper = region.trim().uppercase(Locale.ROOT)
+
+        data class LogoCandidate(
+            val path: String,
+            val langTier: Int,
+            val isRaster: Boolean,
+            val hasGoodWidth: Boolean,
+            val voteAvg: Double,
+            val width: Int,
+        )
+
+        val candidates = mutableListOf<LogoCandidate>()
+        if (logosNode.isArray) {
+            for (node in logosNode) {
+                val rawPath = node.path("file_path").asText("").trim()
+                if (rawPath.isEmpty() || rawPath == "null") continue
+
+                val iso639 = node.path("iso_639_1").takeIf { !it.isNull }
+                    ?.asText("")?.trim()?.lowercase(Locale.ROOT)?.ifEmpty { null }
+                val iso3166 = node.path("iso_3166_1").takeIf { !it.isNull }
+                    ?.asText("")?.trim()?.uppercase(Locale.ROOT)?.ifEmpty { null }
+
+                val langTier = when {
+                    iso639 == langBase && iso3166 == regUpper -> 5
+                    iso639 == langBase && iso3166 == null -> 4
+                    iso639 == langBase -> 3
+                    iso639 == "en" -> 2
+                    iso639 == null -> 1
+                    else -> 0
+                }
+                val isRaster = !rawPath.lowercase(Locale.ROOT).endsWith(".svg")
+                val width = node.path("width").asInt(0)
+                val voteAvg = node.path("vote_average").asDouble(0.0)
+                candidates.add(
+                    LogoCandidate(
+                        path = rawPath,
+                        langTier = langTier,
+                        isRaster = isRaster,
+                        hasGoodWidth = width <= 0 || width >= 200,
+                        voteAvg = voteAvg,
+                        width = width,
+                    ),
+                )
+            }
+        }
+
+        val best = candidates.sortedWith(
+            compareByDescending<LogoCandidate> { it.langTier }
+                .thenByDescending { it.isRaster }
+                .thenByDescending { it.hasGoodWidth }
+                .thenByDescending { it.voteAvg }
+                .thenByDescending { it.width },
+        ).firstOrNull()
+
+        if (best != null) {
+            val rasterPath = if (best.path.lowercase(Locale.ROOT).endsWith(".svg")) {
+                best.path.dropLast(4) + ".png"
+            } else {
+                best.path
+            }
+            return tmdbImage(rasterPath, original = false)
+        }
+
+        val cleanImdb = imdbId?.trim().orEmpty()
+        if (allowMetahubFallback && cleanImdb.startsWith("tt")) {
+            return "https://images.metahub.space/logo/medium/$cleanImdb/img"
+        }
+        return null
+    }
+
     private fun extractYear(dateStr: String?): Int? {
         val s = dateStr?.trim().orEmpty()
         if (s.length < 4) return null
@@ -522,7 +612,13 @@ object CloudyHubParsers {
         return null
     }
 
-    fun parseTmdbDetail(jsonText: String, mediaType: String): TmdbDetailInfo? {
+    fun parseTmdbDetail(
+        jsonText: String,
+        mediaType: String,
+        language: String = CloudyHubSettings.DEFAULT_TMDB_LANGUAGE,
+        region: String = CloudyHubSettings.DEFAULT_TMDB_REGION,
+        includeTitleLogo: Boolean = true,
+    ): TmdbDetailInfo? {
         val root = runCatching { CloudyHubJson.mapper.readTree(jsonText) }.getOrNull() ?: return null
         val isMovie = mediaType.equals("movie", ignoreCase = true)
         val id = root.path("id").asInt(0)
@@ -625,6 +721,11 @@ object CloudyHubParsers {
             overview = root.path("overview").asText("").trim().ifEmpty { null },
             posterUrl = tmdbImage(root.path("poster_path").asText(null), original = true),
             backdropUrl = tmdbImage(root.path("backdrop_path").asText(null), original = true),
+            logoUrl = if (includeTitleLogo) {
+                parseBestLogoUrl(root, language = language, region = region, imdbId = imdbId)
+            } else {
+                null
+            },
             year = extractYear(dateStr),
             runtimeMinutes = runtime,
             voteAverage = voteAvg,
@@ -1199,23 +1300,39 @@ class CloudyHubNetworkClient {
     ): TmdbDetailInfo? {
         val isMovie = mediaType.equals("movie", ignoreCase = true)
         val path = if (isMovie) "movie/$tmdbId" else "tv/$tmdbId"
-        val append = if (isMovie) {
-            "external_ids,alternative_titles,credits,videos,recommendations,similar,release_dates"
-        } else {
-            "external_ids,alternative_titles,credits,videos,recommendations,similar,content_ratings"
-        }
-        val url = CloudyHubParsers.buildTmdbUrl(
-            path,
-            mapOf(
-                "language" to settings.normalizedLanguage(),
-                "append_to_response" to append,
-                "include_video_language" to "es,en,null",
-            ),
-            settings.effectiveTmdbApiKey(),
+        val appendParts = mutableListOf(
+            "external_ids",
+            "alternative_titles",
+            "credits",
+            "recommendations",
+            "similar",
+            if (isMovie) "release_dates" else "content_ratings",
         )
+        if (settings.showTrailers) appendParts.add("videos")
+        if (settings.showTitleLogos) appendParts.add("images")
+
+        val lang = settings.normalizedLanguage()
+        val region = settings.normalizedRegion()
+        val params = LinkedHashMap<String, String>().apply {
+            put("language", lang)
+            put("append_to_response", appendParts.joinToString(","))
+            if (settings.showTrailers) {
+                put("include_video_language", "es,en,null")
+            }
+            if (settings.showTitleLogos) {
+                put("include_image_language", CloudyHubParsers.tmdbImageLanguages(lang, region))
+            }
+        }
+        val url = CloudyHubParsers.buildTmdbUrl(path, params, settings.effectiveTmdbApiKey())
         val res = runCatching { app.get(url, timeout = 15L) }.getOrNull() ?: return null
         if (!res.isSuccessful) return null
-        return CloudyHubParsers.parseTmdbDetail(res.text, if (isMovie) "movie" else "tv")
+        return CloudyHubParsers.parseTmdbDetail(
+            jsonText = res.text,
+            mediaType = if (isMovie) "movie" else "tv",
+            language = lang,
+            region = region,
+            includeTitleLogo = settings.showTitleLogos,
+        )
     }
 
     suspend fun fetchSeasonEpisodes(

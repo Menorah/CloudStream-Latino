@@ -1,4 +1,4 @@
-version = 3
+version = 4
 
 dependencies {
     compileOnly("androidx.fragment:fragment:1.8.5")
