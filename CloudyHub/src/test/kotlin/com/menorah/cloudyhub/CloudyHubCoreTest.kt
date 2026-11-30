@@ -1,0 +1,300 @@
+package com.menorah.cloudyhub
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CloudyHubCoreTest {
+
+    @Test
+    fun `settings sync discovers new providers respects autoInclude and preserves order`() {
+        val store = InMemoryCloudyHubConfigStore()
+        var s = store.read()
+        assertEquals("mx", "mx")
+        assertTrue(CloudyHubSettings.isSelfProviderName("CloudyHub"))
+        assertTrue(CloudyHubSettings.isSelfProviderName("CloudyHub · Netflix"))
+        assertFalse(CloudyHubSettings.isSelfProviderName("SoloLatino"))
+
+        s = s.syncDiscoveredProviders(listOf("SoloLatino", "GnulaHD", "AnimeOnlineNinja"))
+        assertTrue(s.isProviderSelected("SoloLatino"))
+        assertTrue(s.isProviderSelected("GnulaHD"))
+        assertEquals(listOf("SoloLatino", "GnulaHD", "AnimeOnlineNinja"), s.providerOrder)
+
+        // User deselects GnulaHD, turns off autoIncludeNewProviders, and reorders AnimeOnlineNinja first
+        val custom = s.copy(
+            enabledProviders = setOf("SoloLatino", "AnimeOnlineNinja"),
+            providerOrder = listOf("AnimeOnlineNinja", "SoloLatino", "GnulaHD"),
+            autoIncludeNewProviders = false,
+        )
+        store.save(custom)
+
+        val afterNewPlugin = store.read().syncDiscoveredProviders(
+            listOf("SoloLatino", "GnulaHD", "AnimeOnlineNinja", "PelishaxPro"),
+        )
+        assertTrue(afterNewPlugin.isProviderSelected("AnimeOnlineNinja"))
+        assertTrue(afterNewPlugin.isProviderSelected("SoloLatino"))
+        assertFalse(afterNewPlugin.isProviderSelected("GnulaHD"))
+        assertFalse(afterNewPlugin.isProviderSelected("PelishaxPro"))
+        assertEquals(
+            listOf("AnimeOnlineNinja", "SoloLatino", "GnulaHD", "PelishaxPro"),
+            afterNewPlugin.providerOrder,
+        )
+    }
+
+    @Test
+    fun `catalog builder generates dynamic categories and per-service watch provider feeds`() {
+        val settings = CloudyHubSettings(
+            tmdbLanguage = "es-MX",
+            tmdbRegion = "MX",
+        )
+
+        val horror = CloudyHubCatalogBuilder.feedSpecsForCategory(HomeCategory.HORROR, settings)
+        assertEquals("discover/movie", horror.primaryPath)
+        assertEquals("27", horror.primaryParams["with_genres"])
+        assertEquals("MX", horror.primaryParams["region"])
+
+        val action = CloudyHubCatalogBuilder.feedSpecsForCategory(HomeCategory.ACTION, settings)
+        assertEquals("28", action.primaryParams["with_genres"])
+        assertEquals("discover/tv", action.secondaryPath)
+        assertEquals("10759", action.secondaryParams["with_genres"])
+
+        val netflixFeeds = CloudyHubCatalogBuilder.feedSpecsForService(StreamingService.NETFLIX, settings)
+        assertEquals(7, netflixFeeds.size)
+        assertTrue(netflixFeeds.any { it.primaryParams["with_networks"] == "213" })
+        assertTrue(netflixFeeds.any { it.primaryParams["with_watch_providers"] == "8" && it.primaryParams["watch_region"] == "MX" })
+
+        val huluFeeds = CloudyHubCatalogBuilder.feedSpecsForService(StreamingService.HULU, settings)
+        assertTrue(huluFeeds.any { it.primaryParams["watch_region"] == "US" })
+    }
+
+    @Test
+    fun `tmdb catalog and detail parsers handle movies tv anime and alternative titles`() {
+        val catalogJson = """
+            {
+              "page": 1,
+              "total_pages": 5,
+              "results": [
+                {
+                  "id": 693134,
+                  "media_type": "movie",
+                  "title": "Dune: Parte Dos",
+                  "original_title": "Dune: Part Two",
+                  "poster_path": "/czembW0Rk1Ke7lCJGahbOhdCuhV.jpg",
+                  "backdrop_path": "/xOMo8BRK7PfcJv9JCnx7s5hj0PX.jpg",
+                  "release_date": "2024-02-27",
+                  "vote_average": 8.16,
+                  "genre_ids": [878, 12],
+                  "original_language": "en",
+                  "adult": false
+                },
+                {
+                  "id": 95479,
+                  "media_type": "tv",
+                  "name": "Jujutsu Kaisen",
+                  "original_name": "呪術廻戦",
+                  "poster_path": "/hFWP5HkbVEe40hrXgtCeQxoccHE.jpg",
+                  "first_air_date": "2020-10-03",
+                  "vote_average": 8.58,
+                  "genre_ids": [16, 10759],
+                  "original_language": "ja",
+                  "origin_country": ["JP"]
+                },
+                {
+                  "id": 999,
+                  "media_type": "person",
+                  "name": "Actor Ignorado"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val page = CloudyHubParsers.parseTmdbCatalogPage(catalogJson)
+        assertEquals(2, page.items.size)
+        assertTrue(page.hasNext)
+
+        val dune = page.items[0]
+        assertEquals(693134, dune.id)
+        assertEquals("movie", dune.mediaType)
+        assertEquals("Dune: Parte Dos", dune.title)
+        assertEquals("Dune: Part Two", dune.originalTitle)
+        assertEquals(2024, dune.year)
+        assertFalse(dune.isAnime)
+        assertEquals("https://image.tmdb.org/t/p/w500/czembW0Rk1Ke7lCJGahbOhdCuhV.jpg", dune.posterUrl)
+
+        val jjk = page.items[1]
+        assertEquals("tv", jjk.mediaType)
+        assertTrue(jjk.isAnime)
+        assertEquals(2020, jjk.year)
+
+        val movieDetailJson = """
+            {
+              "id": 693134,
+              "title": "Dune: Parte Dos",
+              "original_title": "Dune: Part Two",
+              "overview": "Paul Atreides se une a Chani y los Fremen.",
+              "poster_path": "/poster.jpg",
+              "backdrop_path": "/backdrop.jpg",
+              "release_date": "2024-02-27",
+              "runtime": 166,
+              "vote_average": 8.2,
+              "imdb_id": "tt15239678",
+              "genres": [{"id": 878, "name": "Ciencia ficción"}],
+              "alternative_titles": {
+                "titles": [
+                  {"iso_3166_1": "ES", "title": "Dune: Parte 2"},
+                  {"iso_3166_1": "US", "title": "Dune Part 2"}
+                ]
+              },
+              "credits": {
+                "cast": [{"name": "Timothée Chalamet", "character": "Paul Atreides", "profile_path": "/tc.jpg"}]
+              },
+              "videos": {
+                "results": [{"site": "YouTube", "type": "Trailer", "key": "Way9Dexny3w"}]
+              },
+              "release_dates": {
+                "results": [{"iso_3166_1": "MX", "release_dates": [{"certification": "B"}]}]
+              }
+            }
+        """.trimIndent()
+
+        val detail = CloudyHubParsers.parseTmdbDetail(movieDetailJson, "movie")
+        assertNotNull(detail)
+        assertEquals("tt15239678", detail!!.imdbId)
+        assertEquals(166, detail.runtimeMinutes)
+        assertEquals("B", detail.contentRating)
+        assertEquals(listOf("https://www.youtube.com/watch?v=Way9Dexny3w"), detail.trailerUrls)
+        assertTrue("Dune: Parte 2" in detail.alternativeTitles)
+        assertEquals("Timothée Chalamet", detail.actors.first().name)
+    }
+
+    @Test
+    fun `mdblist parser formats multi-source ratings and computes primary score`() {
+        val mdbJson = """
+            {
+              "title": "Inception",
+              "year": 2010,
+              "score": 88,
+              "ratings": [
+                {"source": "imdb", "value": 8.8, "score": 88, "votes": 2500000},
+                {"source": "metacritic", "value": 74, "score": 74},
+                {"source": "tomatoes", "value": 87, "score": 87},
+                {"source": "tomatoesaudience", "value": 91, "score": 91},
+                {"source": "letterboxd", "value": 4.2, "score": 84},
+                {"source": "trakt", "value": 85, "score": 85}
+              ]
+            }
+        """.trimIndent()
+
+        val summary = CloudyHubParsers.parseMdblistResponse(mdbJson)
+        assertNotNull(summary)
+        val tags = summary!!.toRatingTags()
+        assertTrue("IMDb 8.8" in tags)
+        assertTrue("RT 87%" in tags)
+        assertTrue("Aud 91%" in tags)
+        assertTrue("MC 74" in tags)
+        assertTrue("LB 4.2" in tags)
+        assertTrue("Trakt 85%" in tags)
+
+        assertEquals(8.8, summary.resolveScoreOutOf10(PrimaryScoreSource.AUTO, 8.4)!!, 0.01)
+        assertEquals(8.7, summary.resolveScoreOutOf10(PrimaryScoreSource.RT_CRITICS, 8.4)!!, 0.01)
+        assertEquals(8.4, summary.resolveScoreOutOf10(PrimaryScoreSource.LETTERBOXD, 8.4)!!, 0.01)
+        assertEquals(8.4, summary.resolveScoreOutOf10(PrimaryScoreSource.TMDB, 8.4)!!, 0.01)
+    }
+
+    @Test
+    fun `audio classifier separates latino castellano subtitled english and dual`() {
+        assertEquals(AudioLanguage.LATINO, CloudyHubAudio.classify("SoloLatino", "VidHide [Latino]"))
+        assertEquals(AudioLanguage.LATINO, CloudyHubAudio.classify("PelishaxPro", "Server MX (ES-419)"))
+        assertEquals(AudioLanguage.CASTELLANO, CloudyHubAudio.classify("HDFull", "MixDrop Castellano"))
+        assertEquals(AudioLanguage.CASTELLANO, CloudyHubAudio.classify("Gnula", "Español España"))
+        // "Sub Español" must classify as SUBTITLED, not CASTELLANO
+        assertEquals(AudioLanguage.SUBTITLED, CloudyHubAudio.classify("AnimeOnline", "StreamWish Sub Español"))
+        assertEquals(AudioLanguage.SUBTITLED, CloudyHubAudio.classify("VerAni", "VOSE HD"))
+        assertEquals(AudioLanguage.ENGLISH, CloudyHubAudio.classify("Source", "English Original"))
+        assertEquals(AudioLanguage.UNKNOWN, CloudyHubAudio.classify("Server", "FileMoon 1080p"))
+    }
+
+    @Test
+    fun `audio filter priority and deduplication orders links cleanly`() {
+        val settings = CloudyHubSettings(
+            allowLatino = true,
+            allowCastellano = false, // Disabled Castellano
+            allowSubtitled = true,
+            allowEnglish = false,
+            allowUntagged = true,
+            preferredAudio = PreferredAudio.LATINO.id,
+        )
+
+        val raw = listOf(
+            CapturedStreamMeta("GnulaHD", "MixDrop", "Sub Español 1080p", "https://cdn.example/sub.m3u8", quality = 1080),
+            CapturedStreamMeta("HDFull", "StreamTape", "Castellano 1080p", "https://cdn.example/cast.mp4", quality = 1080),
+            CapturedStreamMeta("SoloLatino", "VidHide", "Latino 720p", "https://cdn.example/lat.m3u8", quality = 720),
+            CapturedStreamMeta("PelishaxPro", "VidHide", "Latino Duplicate", "https://cdn.example/lat.m3u8", quality = 720),
+            CapturedStreamMeta("CineHDPlus", "Server", "HD", "https://cdn.example/untagged.mp4", quality = 1080),
+        )
+
+        val result = CloudyHubAudio.filterSortAndDeduplicate(
+            items = raw,
+            settings = settings,
+            providerOrder = listOf("SoloLatino", "PelishaxPro", "GnulaHD", "CineHDPlus"),
+            metaOf = { it },
+        )
+
+        // Castellano filtered out, duplicate URL removed
+        assertEquals(3, result.size)
+        // Latino first despite 720p because preferredAudio == LATINO
+        assertEquals("https://cdn.example/lat.m3u8", result[0].url)
+        assertEquals("SoloLatino", result[0].providerName)
+        // Subtitled next
+        assertEquals("https://cdn.example/sub.m3u8", result[1].url)
+        // Untagged last
+        assertEquals("https://cdn.example/untagged.mp4", result[2].url)
+
+        assertEquals(
+            "[LAT] [SoloLatino] VidHide",
+            CloudyHubAudio.formatDisplayName("SoloLatino", "VidHide", AudioLanguage.LATINO),
+        )
+    }
+
+    @Test
+    fun `title matcher handles spanish vs original title year mismatches and episode lookup`() {
+        val payload = CloudyHubPlayPayload(
+            tmdbId = 155,
+            imdbId = "tt0468569",
+            mediaType = "movie",
+            title = "Batman: El Caballero de la Noche",
+            originalTitle = "The Dark Knight",
+            alternativeTitles = listOf("El Caballero Oscuro"),
+            year = 2008,
+        )
+
+        val candidates = listOf(
+            SourceSearchCandidate("The Dark Knight Returns", "https://site.test/tdkr", year = 2012, isMovieLike = true),
+            SourceSearchCandidate("The Dark Knight (2008)", "https://site.test/tdk", year = null, isMovieLike = true)
+                .let { it.copy(year = CloudyHubMatcher.extractYearFromTitle(it.title)) },
+            SourceSearchCandidate("Batman: El Caballero de la Noche (Serie)", "https://site.test/series", year = 2008, isMovieLike = false, isSeriesLike = true),
+        )
+
+        val best = CloudyHubMatcher.pickBestCandidate(payload, candidates)
+        assertNotNull(best)
+        assertEquals("https://site.test/tdk", best!!.url)
+
+        // Wrong year rejects mismatch
+        val wrongYearOnly = listOf(
+            SourceSearchCandidate("The Dark Knight", "https://site.test/old", year = 1995, isMovieLike = true),
+        )
+        assertNull(CloudyHubMatcher.pickBestCandidate(payload, wrongYearOnly))
+
+        // Episode locator handles season/episode, season-less anime, and 2x04 titles
+        val eps = listOf(
+            SourceEpisodeCandidate(season = 1, episode = 1, title = "Piloto", data = "ep1"),
+            SourceEpisodeCandidate(season = 2, episode = 4, title = "Episodio 4", data = "ep204"),
+            SourceEpisodeCandidate(season = null, episode = 5, title = "2x05 El regreso", data = "ep205"),
+        )
+        assertEquals("ep204", CloudyHubMatcher.findMatchingEpisode(eps, 2, 4)?.data)
+        assertEquals("ep205", CloudyHubMatcher.findMatchingEpisode(eps, 2, 5)?.data)
+    }
+}
