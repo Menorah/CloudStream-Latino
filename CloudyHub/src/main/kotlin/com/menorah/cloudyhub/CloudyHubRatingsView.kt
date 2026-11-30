@@ -3,6 +3,7 @@ package com.menorah.cloudyhub
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -105,13 +106,13 @@ object CloudyHubRatingRegistry {
 
 internal object CloudyHubRatingBadges {
     private enum class BadgeArt(val widthDp: Int, val heightDp: Int) {
-        IMDB(28, 16),
+        IMDB(30, 16),
         TMDB(22, 16),
         TRAKT(16, 16),
-        RT_CERTIFIED_FRESH(22, 22),
+        RT_CERTIFIED_FRESH(23, 23),
         RT_FRESH(16, 16),
         RT_ROTTEN(16, 16),
-        AUDIENCE_VERIFIED_HOT(22, 22),
+        AUDIENCE_VERIFIED_HOT(23, 23),
         AUDIENCE_HOT(16, 16),
         AUDIENCE_STALE(16, 16),
         METACRITIC(16, 16),
@@ -272,24 +273,20 @@ internal object CloudyHubRatingBadges {
                 canvas.clipPath(clip)
 
                 strokePaint.color = Color.parseColor("#ED1C24")
-                strokePaint.strokeWidth = 1.15f * s
+                strokePaint.strokeWidth = 1.25f * s
                 // Diagonal upper-left Trakt streaks
-                canvas.drawLine(8.2f * s, 2.3f * s, 3.3f * s, 7.2f * s, strokePaint)
-                canvas.drawLine(10.4f * s, 2.7f * s, 4.6f * s, 8.5f * s, strokePaint)
+                canvas.drawLine(8.2f * s, 2.2f * s, 3.2f * s, 7.2f * s, strokePaint)
+                canvas.drawLine(10.5f * s, 2.7f * s, 4.5f * s, 8.7f * s, strokePaint)
                 // T crossbar & stem
-                canvas.drawLine(7.6f * s, 7.4f * s, 13.4f * s, 7.4f * s, strokePaint)
-                canvas.drawLine(8.8f * s, 7.4f * s, 8.8f * s, 13.8f * s, strokePaint)
-                // Bottom-left white highlight accent stroke
-                strokePaint.color = Color.parseColor("#FCA5A5")
-                strokePaint.strokeWidth = 0.85f * s
-                canvas.drawLine(5.8f * s, 10.6f * s, 4.0f * s, 12.4f * s, strokePaint)
+                canvas.drawLine(7.5f * s, 7.5f * s, 13.4f * s, 7.5f * s, strokePaint)
+                canvas.drawLine(8.8f * s, 7.5f * s, 8.8f * s, 13.9f * s, strokePaint)
                 canvas.restore()
             }
 
             BadgeArt.RT_CERTIFIED_FRESH -> {
-                val s = w / 22f
+                val s = w / 23f
                 val cx = w / 2f
-                val cy = h / 2f + 0.6f * s
+                val cy = h / 2f + 0.7f * s
 
                 // Outer 16-point scalloped golden-amber Certified seal
                 val sealPath = Path()
@@ -386,7 +383,7 @@ internal object CloudyHubRatingBadges {
             }
 
             BadgeArt.AUDIENCE_VERIFIED_HOT -> {
-                val s = w / 22f
+                val s = w / 23f
                 val cx = w / 2f
                 val cy = h / 2f
                 // Gold serrated verified halo
@@ -596,6 +593,7 @@ object CloudyHubRatingsOverlayInstaller {
     private var activityCallbacks: Application.ActivityLifecycleCallbacks? = null
 
     private val registeredActivities = WeakHashMap<FragmentActivity, FragmentManager.FragmentLifecycleCallbacks>()
+    private val hookedTextViews = WeakHashMap<TextView, Boolean>()
 
     @Synchronized
     fun install(context: Context) {
@@ -626,12 +624,24 @@ object CloudyHubRatingsOverlayInstaller {
             activityCallbacks = cb
         }
 
-        val currentActivity = (context as? FragmentActivity) ?: (CommonActivity.activity as? FragmentActivity)
+        val currentActivity = unwrapFragmentActivity(context)
+            ?: unwrapFragmentActivity(CommonActivity.activity)
         if (currentActivity != null) {
             currentActivity.runOnUiThread {
                 attachToActivity(currentActivity)
             }
         }
+    }
+
+    private fun unwrapFragmentActivity(context: Context?): FragmentActivity? {
+        var cur = context
+        var hops = 0
+        while (cur != null && hops < 12) {
+            if (cur is FragmentActivity) return cur
+            cur = (cur as? ContextWrapper)?.baseContext
+            hops++
+        }
+        return null
     }
 
     @Synchronized
@@ -648,6 +658,7 @@ object CloudyHubRatingsOverlayInstaller {
             }
         }
         registeredActivities.clear()
+        hookedTextViews.clear()
         CloudyHubRatingRegistry.clear()
     }
 
@@ -663,17 +674,33 @@ object CloudyHubRatingsOverlayInstaller {
                 v: View,
                 savedInstanceState: Bundle?,
             ) {
-                if (!isResultFragment(f)) return
+                if (!isResultFragment(f, v)) return
                 hookResultView(f, v)
             }
 
             override fun onFragmentResumed(fm: FragmentManager, f: Fragment) {
-                if (!isResultFragment(f)) return
-                f.view?.let { syncOverlay(f, it) }
+                val view = f.view ?: return
+                if (!isResultFragment(f, view)) return
+                hookResultView(f, view)
+                syncOverlay(f, view)
             }
         }
         activity.supportFragmentManager.registerFragmentLifecycleCallbacks(fcb, true)
         registeredActivities[activity] = fcb
+        attachExistingFragments(activity.supportFragmentManager)
+    }
+
+    private fun attachExistingFragments(fm: FragmentManager) {
+        for (fragment in fm.fragments) {
+            val view = fragment.view
+            if (view != null && isResultFragment(fragment, view)) {
+                hookResultView(fragment, view)
+                syncOverlay(fragment, view)
+            }
+            if (fragment.isAdded) {
+                attachExistingFragments(fragment.childFragmentManager)
+            }
+        }
     }
 
     @Synchronized
@@ -684,8 +711,20 @@ object CloudyHubRatingsOverlayInstaller {
         }
     }
 
-    private fun isResultFragment(fragment: Fragment): Boolean =
-        fragment.javaClass.name.contains("ResultFragment", ignoreCase = true)
+    internal fun isResultClassNameHierarchy(classNames: Sequence<String>): Boolean =
+        classNames.any { name ->
+            name.contains("ResultFragment", ignoreCase = true) ||
+                name.contains("ResultTrailer", ignoreCase = true)
+        }
+
+    private fun isResultFragment(fragment: Fragment, rootView: View? = null): Boolean {
+        val hierarchy = generateSequence<Class<*>>(fragment.javaClass) { it.superclass }
+            .map { it.name }
+        if (isResultClassNameHierarchy(hierarchy)) return true
+        val view = rootView ?: fragment.view ?: return false
+        return findViewByIdName(view, "result_description") != null &&
+            findViewByIdName(view, "result_meta_site") != null
+    }
 
     private fun findViewByIdName(root: View, name: String): View? {
         val ctx = root.context ?: return null
@@ -701,6 +740,12 @@ object CloudyHubRatingsOverlayInstaller {
         }
 
         val descView = findViewByIdName(rootView, "result_description") as? TextView ?: return
+        if (hookedTextViews[descView] == true) {
+            syncOverlay(fragment, rootView)
+            return
+        }
+        hookedTextViews[descView] = true
+
         val watcher = object : TextWatcher {
             private var applying = false
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit

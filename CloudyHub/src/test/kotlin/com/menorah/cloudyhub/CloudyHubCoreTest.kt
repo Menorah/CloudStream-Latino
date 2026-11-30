@@ -415,4 +415,38 @@ class CloudyHubCoreTest {
         assertEquals("ep204", CloudyHubMatcher.findMatchingEpisode(eps, 2, 4)?.data)
         assertEquals("ep205", CloudyHubMatcher.findMatchingEpisode(eps, 2, 5)?.data)
     }
+
+    @Test
+    fun `result fragment hierarchy detects ResultTrailerPlayer subclasses as well as Phone and TV`() {
+        assertTrue(
+            CloudyHubRatingsOverlayInstaller.isResultClassNameHierarchy(
+                sequenceOf(
+                    "com.lagradost.cloudstream3.ui.result.ResultTrailerPlayer",
+                    "com.lagradost.cloudstream3.ui.result.ResultFragmentPhone",
+                    "com.lagradost.cloudstream3.ui.BaseFragment",
+                ),
+            ),
+        )
+        assertTrue(
+            CloudyHubRatingsOverlayInstaller.isResultClassNameHierarchy(
+                sequenceOf("com.lagradost.cloudstream3.ui.result.ResultTrailerPlayer"),
+            ),
+        )
+        assertTrue(
+            CloudyHubRatingsOverlayInstaller.isResultClassNameHierarchy(
+                sequenceOf(
+                    "com.lagradost.cloudstream3.ui.result.ResultFragmentTv",
+                    "com.lagradost.cloudstream3.ui.BaseFragment",
+                ),
+            ),
+        )
+        assertFalse(
+            CloudyHubRatingsOverlayInstaller.isResultClassNameHierarchy(
+                sequenceOf(
+                    "com.lagradost.cloudstream3.ui.home.HomeFragment",
+                    "androidx.fragment.app.Fragment",
+                ),
+            ),
+        )
+    }
 }
