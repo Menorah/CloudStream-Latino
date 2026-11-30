@@ -652,14 +652,14 @@ internal object CloudyHubSettingsDialog {
             lateinit var mdbBadgesBtn: Button
             mdbBadgesBtn = pillButton(
                 activity,
-                if (showMdblistBadges) "✓ Mostrar ratings en sinopsis y etiquetas" else "✗ Ocultar badges de ratings",
+                if (showMdblistBadges) "✓ Mostrar barra visual de ratings (estilo Nuvio)" else "✗ Ocultar barra de ratings",
                 if (showMdblistBadges) BG_CHIP_ON else BG_CHIP_OFF,
                 padHDp = 10,
                 padVDp = 6,
             ).apply {
                 setOnClickListener {
                     showMdblistBadges = !showMdblistBadges
-                    text = if (showMdblistBadges) "✓ Mostrar ratings en sinopsis y etiquetas" else "✗ Ocultar badges de ratings"
+                    text = if (showMdblistBadges) "✓ Mostrar barra visual de ratings (estilo Nuvio)" else "✗ Ocultar barra de ratings"
                     background = selectablePill(activity, if (showMdblistBadges) BG_CHIP_ON else BG_CHIP_OFF, 8)
                 }
             }

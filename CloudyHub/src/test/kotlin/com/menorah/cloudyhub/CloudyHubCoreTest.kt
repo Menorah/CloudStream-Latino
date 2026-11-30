@@ -205,6 +205,109 @@ class CloudyHubCoreTest {
     }
 
     @Test
+    fun `mdblist builds ordered nuvio badges with popcorn aliases certified statuses and html fallback`() {
+        val blackMirrorJson = """
+            {
+              "title": "Black Mirror",
+              "score": 81,
+              "ratings": [
+                {"source": "imdb", "value": 8.7},
+                {"source": "tmdb", "value": 83},
+                {"source": "trakt", "value": 84},
+                {"source": "tomatoes", "value": 83},
+                {"source": "popcorn", "value": 80},
+                {"source": "metacritic", "value": 74},
+                {"source": "letterboxd", "value": 8.2, "score": 82},
+                {"source": "mal", "value": 8.5}
+              ],
+              "keywords": [
+                {"id": 19631, "name": "certified-fresh"},
+                {"name": "mdblist.certified-hot"}
+              ]
+            }
+        """.trimIndent()
+
+        val summary = CloudyHubParsers.parseMdblistResponse(blackMirrorJson)
+        assertNotNull(summary)
+        assertTrue(summary!!.isCertifiedFresh)
+        assertTrue(summary.isVerifiedHot)
+
+        val badges = summary.toRatingBadges(tmdbVoteAverage = 8.3)
+        assertEquals(
+            listOf(
+                RatingSource.IMDB,
+                RatingSource.TMDB,
+                RatingSource.TRAKT,
+                RatingSource.ROTTEN_TOMATOES,
+                RatingSource.AUDIENCE,
+                RatingSource.METACRITIC,
+                RatingSource.LETTERBOXD,
+                RatingSource.MAL,
+            ),
+            badges.map { it.source },
+        )
+        assertEquals(
+            listOf("8.7", "83", "84", "83%", "80%", "74", "4.1", "8.5"),
+            badges.map { it.formattedValue },
+        )
+        assertEquals(RtBadgeVariant.CERTIFIED_FRESH, badges[3].variant)
+        assertEquals(RtBadgeVariant.VERIFIED_HOT, badges[4].variant)
+
+        // Retention & rotten/stale threshold boundaries
+        val mixedCertJson = """
+            {
+              "ratings": [
+                {"source": "tomatoes", "value": 69},
+                {"source": "audience", "value": 55}
+              ],
+              "keywords": ["certified-fresh", "certified-hot"]
+            }
+        """.trimIndent()
+        val mixed = CloudyHubParsers.parseMdblistResponse(mixedCertJson)!!
+        val mixedBadges = mixed.toRatingBadges(null)
+        assertEquals(RtBadgeVariant.FRESH, mixedBadges[0].variant)
+        assertEquals(RtBadgeVariant.STALE, mixedBadges[1].variant)
+
+        // Rotten below 60%
+        val rottenSummary = CloudyHubParsers.parseMdblistResponse(
+            """{"ratings":[{"source":"tomatoes","value":45}]}""",
+        )!!
+        assertEquals(RtBadgeVariant.ROTTEN, rottenSummary.toRatingBadges(null).single().variant)
+
+        // Standalone TMDB badge & HTML fallback escaping
+        val standalone = CloudyHubParsers.buildStandaloneRatingBadges(8.34)
+        assertEquals(1, standalone.size)
+        assertEquals("83", standalone[0].formattedValue)
+        val htmlLine = CloudyHubParsers.formatHtmlFallbackLine(badges)
+        assertTrue(htmlLine.contains("#F5C518"))
+        assertTrue(htmlLine.contains("IMDb 8.7"))
+        assertTrue(htmlLine.contains("TMDB 83"))
+        assertTrue(htmlLine.contains("Popcorn 80%"))
+        assertEquals("A &amp; B &lt;tag&gt;<br>line2", CloudyHubParsers.escapeHtml("A & B <tag>\nline2"))
+    }
+
+    @Test
+    fun `rating registry normalizes tmdb urls and resolves title fallback`() {
+        CloudyHubRatingRegistry.clear()
+        val snap = CloudyHubRatingSnapshot(
+            canonicalUrl = "https://www.themoviedb.org/tv/42009",
+            title = "Black Mirror",
+            year = 2011,
+            badges = CloudyHubParsers.buildStandaloneRatingBadges(8.3),
+            plainOverview = "Antología de ciencia ficción.",
+        )
+        CloudyHubRatingRegistry.put(snap)
+
+        assertEquals(snap, CloudyHubRatingRegistry.find("https://www.themoviedb.org/tv/42009?language=es-MX"))
+        assertEquals(snap, CloudyHubRatingRegistry.find("tv/42009"))
+        assertEquals(snap, CloudyHubRatingRegistry.find(null, "Black Mirror"))
+        assertNull(CloudyHubRatingRegistry.find("https://www.themoviedb.org/movie/999999", "Desconocida"))
+
+        CloudyHubRatingRegistry.clear()
+        assertNull(CloudyHubRatingRegistry.find("https://www.themoviedb.org/tv/42009"))
+    }
+
+    @Test
     fun `audio classifier separates latino castellano subtitled english and dual`() {
         assertEquals(AudioLanguage.LATINO, CloudyHubAudio.classify("SoloLatino", "VidHide [Latino]"))
         assertEquals(AudioLanguage.LATINO, CloudyHubAudio.classify("PelishaxPro", "Server MX (ES-419)"))

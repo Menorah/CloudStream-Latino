@@ -5,6 +5,40 @@ import com.lagradost.cloudstream3.app
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
+
+enum class RatingSource(
+    val id: String,
+    val displayName: String,
+    val valueColorHex: String,
+    val sortOrder: Int,
+) {
+    IMDB("imdb", "IMDb", "#F5C518", 0),
+    TMDB("tmdb", "TMDB", "#01B4E4", 1),
+    TRAKT("trakt", "Trakt", "#ED1C24", 2),
+    ROTTEN_TOMATOES("tomatoes", "Rotten Tomatoes", "#FA320A", 3),
+    AUDIENCE("audience", "Popcorn", "#FA320A", 4),
+    METACRITIC("metacritic", "Metacritic", "#FFCC33", 5),
+    LETTERBOXD("letterboxd", "Letterboxd", "#00E054", 6),
+    MAL("mal", "MyAnimeList", "#5B8DEF", 7),
+}
+
+enum class RtBadgeVariant {
+    NONE,
+    CERTIFIED_FRESH,
+    FRESH,
+    ROTTEN,
+    VERIFIED_HOT,
+    HOT,
+    STALE,
+}
+
+data class CloudyHubRatingBadge(
+    val source: RatingSource,
+    val formattedValue: String,
+    val numericValue: Double,
+    val variant: RtBadgeVariant = RtBadgeVariant.NONE,
+)
 
 data class TmdbCatalogEntry(
     val id: Int,
@@ -81,9 +115,19 @@ data class MdblistRatingItem(
 data class MdblistSummary(
     val overallScore: Int?,
     val ratings: List<MdblistRatingItem>,
+    val keywords: Set<String> = emptySet(),
 ) {
+    fun find(vararg sourceKeys: String): MdblistRatingItem? =
+        ratings.firstOrNull { item -> sourceKeys.any { key -> item.source.equals(key, ignoreCase = true) } }
+
     fun find(sourceKey: String): MdblistRatingItem? =
         ratings.firstOrNull { it.source.equals(sourceKey, ignoreCase = true) }
+
+    val isCertifiedFresh: Boolean
+        get() = "certified-fresh" in keywords || "certified_fresh" in keywords
+
+    val isVerifiedHot: Boolean
+        get() = "certified-hot" in keywords || "certified_hot" in keywords || "verified-hot" in keywords
 
     fun toRatingTags(): List<String> {
         val out = mutableListOf<String>()
@@ -91,21 +135,24 @@ data class MdblistSummary(
             out.add("IMDb ${formatOneDecimal(it)}")
         }
         find("tomatoes")?.value?.takeIf { it > 0.0 }?.let {
-            out.add("RT ${it.toInt()}%")
+            out.add("RT ${it.roundToInt()}%")
         }
-        find("tomatoesaudience")?.value?.takeIf { it > 0.0 }?.let {
-            out.add("Aud ${it.toInt()}%")
-        }
-        find("metacritic")?.value?.takeIf { it > 0.0 }?.let {
-            out.add("MC ${it.toInt()}")
-        }
-        find("letterboxd")?.value?.takeIf { it > 0.0 }?.let {
+        find("popcorn", "audience", "tomatoesaudience")?.let { it.value ?: it.score?.toDouble() }
+            ?.takeIf { it > 0.0 }?.let {
+                out.add("Aud ${it.roundToInt()}%")
+            }
+        find("metacritic")?.let { it.value ?: it.score?.toDouble() }
+            ?.takeIf { it > 0.0 }?.let {
+                out.add("MC ${it.roundToInt()}")
+            }
+        resolveLetterboxd5()?.let {
             out.add("LB ${formatOneDecimal(it)}")
         }
-        find("trakt")?.value?.takeIf { it > 0.0 }?.let {
-            out.add("Trakt ${it.toInt()}%")
-        }
-        find("myanimelist")?.value?.takeIf { it > 0.0 }?.let {
+        find("trakt")?.let { it.value ?: it.score?.toDouble() }
+            ?.takeIf { it > 0.0 }?.let {
+                out.add("Trakt ${it.roundToInt()}%")
+            }
+        find("myanimelist", "mal")?.value?.takeIf { it > 0.0 }?.let {
             out.add("MAL ${formatOneDecimal(it)}")
         }
         overallScore?.takeIf { it > 0 }?.let {
@@ -114,37 +161,147 @@ data class MdblistSummary(
         return out
     }
 
-    fun formatBannerLine(tmdbVoteAverage: Double?): String? {
-        val chips = mutableListOf<String>()
-        find("imdb")?.value?.takeIf { it > 0.0 }?.let {
-            chips.add("⭐ IMDb ${formatOneDecimal(it)}")
+    fun toRatingBadges(tmdbVoteAverage: Double?): List<CloudyHubRatingBadge> {
+        val badges = mutableListOf<CloudyHubRatingBadge>()
+
+        // 1. IMDb (0..10, 1 decimal)
+        find("imdb")?.value?.takeIf { it in 0.01..10.0 }?.let { v ->
+            badges.add(
+                CloudyHubRatingBadge(
+                    source = RatingSource.IMDB,
+                    formattedValue = formatOneDecimal(v),
+                    numericValue = v,
+                ),
+            )
         }
-        find("tomatoes")?.value?.takeIf { it > 0.0 }?.let {
-            chips.add("🍅 RT ${it.toInt()}%")
+
+        // 2. TMDB (0..100 integer, matching Nuvio's "TMDB 83")
+        val mdbTmdb = find("tmdb")?.let { item ->
+            val raw = item.value ?: item.score?.toDouble()
+            when {
+                raw == null || raw <= 0.0 -> null
+                raw <= 10.0 -> raw * 10.0
+                raw <= 100.0 -> raw
+                else -> null
+            }
         }
-        find("tomatoesaudience")?.value?.takeIf { it > 0.0 }?.let {
-            chips.add("🍿 ${it.toInt()}%")
+        val effectiveTmdb100 = mdbTmdb ?: tmdbVoteAverage?.takeIf { it in 0.01..10.0 }?.times(10.0)
+        if (effectiveTmdb100 != null && effectiveTmdb100 > 0.0) {
+            badges.add(
+                CloudyHubRatingBadge(
+                    source = RatingSource.TMDB,
+                    formattedValue = effectiveTmdb100.roundToInt().toString(),
+                    numericValue = effectiveTmdb100,
+                ),
+            )
         }
-        find("metacritic")?.value?.takeIf { it > 0.0 }?.let {
-            chips.add("Ⓜ️ ${it.toInt()}")
+
+        // 3. Trakt (0..100 integer)
+        find("trakt")?.let { item ->
+            (item.value ?: item.score?.toDouble())?.takeIf { it in 0.01..100.0 }
+        }?.let { v ->
+            badges.add(
+                CloudyHubRatingBadge(
+                    source = RatingSource.TRAKT,
+                    formattedValue = v.roundToInt().toString(),
+                    numericValue = v,
+                ),
+            )
         }
-        find("letterboxd")?.value?.takeIf { it > 0.0 }?.let {
-            chips.add("🟢 LB ${formatOneDecimal(it)}")
+
+        // 4. Rotten Tomatoes Critics
+        find("tomatoes")?.let { item ->
+            (item.value ?: item.score?.toDouble())?.takeIf { it in 0.01..100.0 }
+        }?.let { v ->
+            val variant = when {
+                isCertifiedFresh && v >= 70.0 -> RtBadgeVariant.CERTIFIED_FRESH
+                v >= 60.0 -> RtBadgeVariant.FRESH
+                else -> RtBadgeVariant.ROTTEN
+            }
+            badges.add(
+                CloudyHubRatingBadge(
+                    source = RatingSource.ROTTEN_TOMATOES,
+                    formattedValue = "${v.roundToInt()}%",
+                    numericValue = v,
+                    variant = variant,
+                ),
+            )
         }
-        find("trakt")?.value?.takeIf { it > 0.0 }?.let {
-            chips.add("Trakt ${it.toInt()}%")
+
+        // 5. Rotten Tomatoes Audience (Popcorn)
+        find("popcorn", "audience", "tomatoesaudience")?.let { item ->
+            (item.value ?: item.score?.toDouble())?.takeIf { it in 0.01..100.0 }
+        }?.let { v ->
+            val variant = when {
+                isVerifiedHot && v >= 80.0 -> RtBadgeVariant.VERIFIED_HOT
+                v >= 60.0 -> RtBadgeVariant.HOT
+                else -> RtBadgeVariant.STALE
+            }
+            badges.add(
+                CloudyHubRatingBadge(
+                    source = RatingSource.AUDIENCE,
+                    formattedValue = "${v.roundToInt()}%",
+                    numericValue = v,
+                    variant = variant,
+                ),
+            )
         }
-        find("myanimelist")?.value?.takeIf { it > 0.0 }?.let {
-            chips.add("MAL ${formatOneDecimal(it)}")
+
+        // 6. Metacritic (0..100 integer)
+        find("metacritic")?.let { item ->
+            (item.value ?: item.score?.toDouble())?.takeIf { it in 0.01..100.0 }
+        }?.let { v ->
+            badges.add(
+                CloudyHubRatingBadge(
+                    source = RatingSource.METACRITIC,
+                    formattedValue = v.roundToInt().toString(),
+                    numericValue = v,
+                ),
+            )
         }
-        overallScore?.takeIf { it > 0 }?.let {
-            chips.add("MDB $it/100")
+
+        // 7. Letterboxd (0..5, 1 decimal)
+        resolveLetterboxd5()?.let { v ->
+            badges.add(
+                CloudyHubRatingBadge(
+                    source = RatingSource.LETTERBOXD,
+                    formattedValue = formatOneDecimal(v),
+                    numericValue = v,
+                ),
+            )
         }
-        if (tmdbVoteAverage != null && tmdbVoteAverage > 0.0) {
-            chips.add("TMDB ${formatOneDecimal(tmdbVoteAverage)}")
+
+        // 8. MyAnimeList (0..10, 1 decimal)
+        find("myanimelist", "mal")?.value?.takeIf { it in 0.01..10.0 }?.let { v ->
+            badges.add(
+                CloudyHubRatingBadge(
+                    source = RatingSource.MAL,
+                    formattedValue = formatOneDecimal(v),
+                    numericValue = v,
+                ),
+            )
         }
-        return if (chips.isEmpty()) null else chips.joinToString("  •  ")
+
+        return badges
     }
+
+    fun formatBannerLine(tmdbVoteAverage: Double?): String? {
+        val badges = toRatingBadges(tmdbVoteAverage)
+        if (badges.isEmpty()) return null
+        return CloudyHubParsers.formatHtmlFallbackLine(badges)
+    }
+
+    private fun resolveLetterboxd5(): Double? =
+        find("letterboxd")?.let { item ->
+            val v = item.value
+            val s = item.score
+            when {
+                v != null && v in 0.01..5.0 -> v
+                s != null && s in 1..100 -> s / 20.0
+                v != null && v in 5.01..10.0 -> v / 2.0
+                else -> null
+            }
+        }
 
     fun resolveScoreOutOf10(
         primarySource: PrimaryScoreSource,
@@ -152,17 +309,10 @@ data class MdblistSummary(
     ): Double? {
         fun imdb10() = find("imdb")?.value?.takeIf { it > 0.0 }
         fun rtCritics10() = find("tomatoes")?.let { (it.value ?: it.score?.toDouble()) }?.takeIf { it > 0.0 }?.div(10.0)
-        fun rtAudience10() = find("tomatoesaudience")?.let { (it.value ?: it.score?.toDouble()) }?.takeIf { it > 0.0 }?.div(10.0)
+        fun rtAudience10() = find("popcorn", "audience", "tomatoesaudience")
+            ?.let { (it.value ?: it.score?.toDouble()) }?.takeIf { it > 0.0 }?.div(10.0)
         fun metacritic10() = find("metacritic")?.let { (it.value ?: it.score?.toDouble()) }?.takeIf { it > 0.0 }?.div(10.0)
-        fun letterboxd10() = find("letterboxd")?.let { item ->
-            val v = item.value
-            when {
-                v != null && v > 5.0 -> v // Batch endpoint returns 0-10 scale
-                v != null && v > 0.0 -> v * 2.0
-                item.score != null && item.score > 0 -> item.score / 10.0
-                else -> null
-            }
-        }
+        fun letterboxd10() = resolveLetterboxd5()?.times(2.0)
         fun trakt10() = find("trakt")?.let { (it.value ?: it.score?.toDouble()) }?.takeIf { it > 0.0 }?.div(10.0)
         fun mdblist10() = overallScore?.takeIf { it > 0 }?.div(10.0)
         fun tmdb10() = tmdbVoteAverage?.takeIf { it > 0.0 }
@@ -548,9 +698,62 @@ object CloudyHubParsers {
                 items.add(MdblistRatingItem(source = src, value = valNum, score = scoreNum, votes = votesNum))
             }
         }
+        val keywordSet = LinkedHashSet<String>()
+        val keywordsNode = root.path("keywords")
+        if (keywordsNode.isArray) {
+            for (kw in keywordsNode) {
+                val raw = when {
+                    kw.isObject -> kw.path("name").asText("")
+                    kw.isTextual -> kw.asText("")
+                    else -> ""
+                }.trim().lowercase(Locale.ROOT)
+                if (raw.isNotEmpty()) {
+                    keywordSet.add(raw.substringAfterLast('.'))
+                }
+            }
+        }
         if (overall == null && items.isEmpty()) return null
-        return MdblistSummary(overallScore = overall, ratings = items)
+        return MdblistSummary(overallScore = overall, ratings = items, keywords = keywordSet)
     }
+
+    fun buildStandaloneRatingBadges(tmdbVoteAverage: Double?): List<CloudyHubRatingBadge> {
+        val avg = tmdbVoteAverage?.takeIf { it in 0.01..10.0 } ?: return emptyList()
+        val score100 = (avg * 10.0).roundToInt()
+        return listOf(
+            CloudyHubRatingBadge(
+                source = RatingSource.TMDB,
+                formattedValue = score100.toString(),
+                numericValue = score100.toDouble(),
+            ),
+        )
+    }
+
+    fun formatHtmlFallbackLine(badges: List<CloudyHubRatingBadge>): String {
+        if (badges.isEmpty()) return ""
+        return badges.joinToString("&nbsp;&nbsp;&nbsp;") { badge ->
+            val shortLabel = when (badge.source) {
+                RatingSource.IMDB -> "IMDb"
+                RatingSource.TMDB -> "TMDB"
+                RatingSource.TRAKT -> "Trakt"
+                RatingSource.ROTTEN_TOMATOES -> when (badge.variant) {
+                    RtBadgeVariant.CERTIFIED_FRESH, RtBadgeVariant.FRESH -> "RT"
+                    RtBadgeVariant.ROTTEN -> "RT"
+                    else -> "RT"
+                }
+                RatingSource.AUDIENCE -> "Popcorn"
+                RatingSource.METACRITIC -> "MC"
+                RatingSource.LETTERBOXD -> "LB"
+                RatingSource.MAL -> "MAL"
+            }
+            "<font color='${badge.source.valueColorHex}'><b>$shortLabel ${badge.formattedValue}</b></font>"
+        }
+    }
+
+    fun escapeHtml(raw: String): String =
+        raw.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\n", "<br>")
 
     fun buildTmdbUrl(
         path: String,
@@ -1048,7 +1251,8 @@ class CloudyHubNetworkClient {
         }
 
         val url = "https://api.mdblist.com/tmdb/$mdbMediaType/$tmdbId?apikey=" +
-            URLEncoder.encode(apiKey, "UTF-8")
+            URLEncoder.encode(apiKey, "UTF-8") +
+            "&append_to_response=keyword"
         val res = runCatching { app.get(url, timeout = 10L) }.getOrNull()
         val parsed = if (res != null && res.isSuccessful) {
             CloudyHubParsers.parseMdblistResponse(res.text)

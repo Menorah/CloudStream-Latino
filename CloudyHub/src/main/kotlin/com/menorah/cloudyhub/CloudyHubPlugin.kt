@@ -20,14 +20,20 @@ class CloudyHubPlugin : Plugin() {
 
         val initialSettings = configStore.read()
         syncServiceProviders(initialSettings, configStore, networkClient, aggregator, notifyReload = false)
+        CloudyHubRatingsOverlayInstaller.install(context)
 
         openSettings = { ctx ->
             CloudyHubSettingsDialog.show(ctx, configStore, aggregator) { updated ->
                 networkClient.clearCaches()
                 aggregator.clearCaches()
+                CloudyHubRatingRegistry.clear()
                 syncServiceProviders(updated, configStore, networkClient, aggregator, notifyReload = true)
             }
         }
+    }
+
+    override fun beforeUnload() {
+        CloudyHubRatingsOverlayInstaller.uninstall()
     }
 
     private fun syncServiceProviders(

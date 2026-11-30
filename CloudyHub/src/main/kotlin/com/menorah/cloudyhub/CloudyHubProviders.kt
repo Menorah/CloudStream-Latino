@@ -144,23 +144,35 @@ abstract class BaseCloudyHubProvider(
             ?: info.voteAverage?.takeIf { it > 0.0 }
         val scoreObj = primaryScore10?.let { Score.from10(it) }
 
-        val mdbTags = if (settings.showMdblistBadges) mdblist?.toRatingTags().orEmpty() else emptyList()
-        val combinedTags = (info.genres + mdbTags).distinct()
-
-        val ratingBanner = if (settings.showMdblistBadges) {
-            mdblist?.formatBannerLine(info.voteAverage)
+        val badges = if (settings.showMdblistBadges) {
+            mdblist?.toRatingBadges(info.voteAverage)
+                ?: CloudyHubParsers.buildStandaloneRatingBadges(info.voteAverage)
         } else {
-            null
+            emptyList()
         }
-        val composedPlot = buildString {
-            if (!ratingBanner.isNullOrBlank()) {
-                append(ratingBanner)
-                if (!info.overview.isNullOrBlank()) append("\n\n")
+
+        CloudyHubRatingRegistry.put(
+            CloudyHubRatingSnapshot(
+                canonicalUrl = canonicalUrl,
+                title = info.title,
+                year = info.year,
+                badges = badges,
+                plainOverview = info.overview,
+            ),
+        )
+
+        val combinedTags = info.genres.distinct()
+        val composedPlot = if (badges.isNotEmpty()) {
+            buildString {
+                append(CloudyHubParsers.formatHtmlFallbackLine(badges))
+                if (!info.overview.isNullOrBlank()) {
+                    append("<br><br>")
+                    append(CloudyHubParsers.escapeHtml(info.overview))
+                }
             }
-            if (!info.overview.isNullOrBlank()) {
-                append(info.overview)
-            }
-        }.ifBlank { null }
+        } else {
+            info.overview
+        }
 
         val actorsList = info.actors.map { a ->
             ActorData(
