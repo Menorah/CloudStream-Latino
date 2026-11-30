@@ -6,7 +6,6 @@ import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
-import com.lagradost.cloudstream3.LoadResponse.Companion.addActors
 import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTMDbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
@@ -98,8 +97,8 @@ abstract class BaseCloudyHubProvider(
         val settings = configStore.read()
         val result = networkClient.fetchCatalog(spec, page, settings)
         return newHomePageResponse(
-            request = request,
-            list = result.items.map { it.toSearchResponse() },
+            request,
+            result.items.map { it.toSearchResponse() },
             hasNext = result.hasNext,
         )
     }
@@ -110,7 +109,7 @@ abstract class BaseCloudyHubProvider(
         val settings = configStore.read()
         val result = networkClient.searchMulti(clean, page, settings)
         return newSearchResponseList(
-            items = result.items.map { it.toSearchResponse() },
+            result.items.map { it.toSearchResponse() },
             hasNext = result.hasNext,
         )
     }
@@ -199,7 +198,7 @@ abstract class BaseCloudyHubProvider(
                 addImdbId(info.imdbId)
                 addTMDbId(info.id.toString())
                 addTrailer(info.trailerUrls)
-                if (actorsList.isNotEmpty()) addActors(actorsList)
+                if (actorsList.isNotEmpty()) this.actors = actorsList
             }
         } else {
             val seasonGate = Semaphore(5)
@@ -265,7 +264,7 @@ abstract class BaseCloudyHubProvider(
                 addImdbId(info.imdbId)
                 addTMDbId(info.id.toString())
                 addTrailer(info.trailerUrls)
-                if (actorsList.isNotEmpty()) addActors(actorsList)
+                if (actorsList.isNotEmpty()) this.actors = actorsList
             }
         }
     }
