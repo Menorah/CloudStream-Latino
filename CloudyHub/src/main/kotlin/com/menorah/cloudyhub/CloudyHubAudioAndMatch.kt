@@ -313,8 +313,8 @@ object CloudyHubMatcher {
             total += when {
                 diff == 0 -> 35
                 diff == 1 -> 15
-                diff <= 2 -> -10
-                else -> -65
+                diff <= 2 -> if (wantMovie) -25 else 0
+                else -> if (wantMovie) -120 else -35
             }
         }
 

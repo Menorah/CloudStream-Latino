@@ -24,4 +24,22 @@ jobs:
       - name: Run CloudyHub unit and live TMDB tests
         env:
           CLOUDYHUB_LIVE: 'true'
-        run: ./gradlew :CloudyHub:testDebugUnitTest --rerun-tasks --stacktrace
+        run: |
+          set +e
+          ./gradlew :CloudyHub:testDebugUnitTest --rerun-tasks --stacktrace > test-log.txt 2>&1
+          status=$?
+          cat test-log.txt
+          if [ "$status" -ne 0 ]; then
+            python3 - <<'PYLOG'
+          import pathlib, xml.etree.ElementTree as ET
+          for report in pathlib.Path('CloudyHub').glob('build/test-results/testDebugUnitTest/TEST-*.xml'):
+              try:
+                  for case in ET.parse(report).findall('.//testcase'):
+                      for failure in case.findall('failure') + case.findall('error'):
+                          text = case.get('classname', '') + '.' + case.get('name', '') + ': ' + (failure.get('message') or failure.text or '')[:1500]
+                          print('::error::' + text.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+              except ET.ParseError:
+                  pass
+          PYLOG
+          fi
+          exit "$status"

@@ -282,11 +282,26 @@ class CloudyHubCoreTest {
         assertNotNull(best)
         assertEquals("https://site.test/tdk", best!!.url)
 
-        // Wrong year rejects mismatch
+        // Wrong year rejects mismatch on movies
         val wrongYearOnly = listOf(
             SourceSearchCandidate("The Dark Knight", "https://site.test/old", year = 1995, isMovieLike = true),
         )
         assertNull(CloudyHubMatcher.pickBestCandidate(payload, wrongYearOnly))
+
+        // Long-running series may display a later season year on third-party sites
+        val seriesPayload = CloudyHubPlayPayload(
+            tmdbId = 37854,
+            mediaType = "tv",
+            isAnime = true,
+            title = "One Piece",
+            year = 1999,
+            season = 20,
+            episode = 1000,
+        )
+        val seasonalSiteEntry = listOf(
+            SourceSearchCandidate("One Piece (2024)", "https://site.test/op", year = 2024, isAnimeLike = true),
+        )
+        assertNotNull(CloudyHubMatcher.pickBestCandidate(seriesPayload, seasonalSiteEntry))
 
         // Episode locator handles season/episode, season-less anime, and 2x04 titles
         val eps = listOf(
