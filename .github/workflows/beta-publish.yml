@@ -23,13 +23,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Compilar y probar los dieciocho complementos
+      - name: Compilar y probar los diecinueve complementos
         shell: bash
         env:
           GNULAHD_LIVE: 'true'
           PELIS182_LIVE: 'true'
-          CINEHDPLUS_LIVE: 'true'
           PELISHAXPRO_LIVE: 'true'
+          CLOUDYHUB_LIVE: 'true'
         run: |
           set +e
           ./gradlew \
@@ -37,7 +37,7 @@ jobs:
             :CinecalidadAM:testDebugUnitTest :CinecalidadMY:testDebugUnitTest :RePelisHD:testDebugUnitTest \
             :PoseidonHD2:testDebugUnitTest :RePelis24Shop:testDebugUnitTest :PeliCineHD:testDebugUnitTest \
             :CinecalidadOrg:testDebugUnitTest :Cuevana3v:testDebugUnitTest :PelisJuanita:testDebugUnitTest \
-            :GnulaHD:testDebugUnitTest :Pelis182:testDebugUnitTest :CineHDPlus:testDebugUnitTest :HDFull:testDebugUnitTest :PelishaxPro:testDebugUnitTest make makePluginsJson --stacktrace > build-log.txt 2>&1
+            :GnulaHD:testDebugUnitTest :Pelis182:testDebugUnitTest :CineHDPlus:testDebugUnitTest :HDFull:testDebugUnitTest :PelishaxPro:testDebugUnitTest :CloudyHub:testDebugUnitTest make makePluginsJson --stacktrace > build-log.txt 2>&1
           status=$?
           tail -60 build-log.txt
           if [ "$status" -ne 0 ]; then
@@ -80,6 +80,7 @@ jobs:
           cp CineHDPlus/build/CineHDPlus.cs3 output/
           cp HDFull/build/HDFull.cs3 output/
           cp PelishaxPro/build/PelishaxPro.cs3 output/
+          cp CloudyHub/build/CloudyHub.cs3 output/
           cp assets/repo-icon.png output/repo-icon.png
           python3 - <<'PY'
           import json, pathlib
@@ -98,7 +99,7 @@ jobs:
               'AnimeOnlineNinja.cs3', 'VerAni.cs3', 'Latanime.cs3', 'Repelis24CZ.cs3', 'CinecalidadAM.cs3',
               'CinecalidadMY.cs3', 'RePelisHD.cs3', 'PoseidonHD2.cs3', 'RePelis24Shop.cs3',
               'PeliCineHD.cs3', 'CinecalidadOrg.cs3', 'Cuevana3v.cs3', 'PelisJuanita.cs3', 'GnulaHD.cs3', 'Pelis182.cs3',
-              'CineHDPlus.cs3', 'HDFull.cs3', 'PelishaxPro.cs3',
+              'CineHDPlus.cs3', 'HDFull.cs3', 'PelishaxPro.cs3', 'CloudyHub.cs3',
           }
           assert names == expected, (sorted(names), sorted(expected))
           for name in expected:

@@ -1,0 +1,49 @@
+name: CloudyHub Live Tests
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'arena/**'
+    paths:
+      - 'CloudyHub/**'
+      - '.github/workflows/cloudyhub-live.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run CloudyHub unit and live TMDB tests
+        env:
+          CLOUDYHUB_LIVE: 'true'
+        run: |
+          set +e
+          ./gradlew :CloudyHub:testDebugUnitTest --rerun-tasks --stacktrace > test-log.txt 2>&1
+          status=$?
+          cat test-log.txt
+          if [ "$status" -ne 0 ]; then
+            python3 - <<'PYLOG'
+          import pathlib, xml.etree.ElementTree as ET
+          for report in pathlib.Path('CloudyHub').glob('build/test-results/testDebugUnitTest/TEST-*.xml'):
+              try:
+                  for case in ET.parse(report).findall('.//testcase'):
+                      for failure in case.findall('failure') + case.findall('error'):
+                          text = case.get('classname', '') + '.' + case.get('name', '') + ': ' + (failure.get('message') or failure.text or '')[:1500]
+                          print('::error::' + text.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+              except ET.ParseError:
+                  pass
+          lines = pathlib.Path('test-log.txt').read_text(errors='replace').splitlines()
+          relevant = [s for s in lines if s.startswith('e: ') or 'FAILED' in s or 'What went wrong:' in s or s.startswith('> ')]
+          if relevant:
+              print('::error::' + ' | '.join(relevant[:12]).replace('%', '%25'))
+          PYLOG
+          fi
+          exit "$status"
