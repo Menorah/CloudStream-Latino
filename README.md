@@ -1,6 +1,6 @@
 # Cloudy-Latino
 
-Repositorio de extensiones no oficiales en **español latino (`mx`)** para Cloudy y CloudStream.
+Repositorio de extensiones no oficiales en **español latino (`mx`)** para CloudStream.
 
 ## Complementos incluidos
 
