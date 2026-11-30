@@ -28,7 +28,6 @@ jobs:
         env:
           GNULAHD_LIVE: 'true'
           PELIS182_LIVE: 'true'
-          CINEHDPLUS_LIVE: 'true'
           PELISHAXPRO_LIVE: 'true'
           CLOUDYHUB_LIVE: 'true'
         run: |
