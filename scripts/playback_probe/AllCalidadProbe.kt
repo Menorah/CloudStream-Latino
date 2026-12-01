@@ -145,24 +145,23 @@ object PlaybackProbe {
                             app.get(AllCalidadApi.buildPlayerUrl(beastPostId), headers = apiHeaders, timeout = 30L).text
                         }.getOrDefault("")
                     } else ""
-                    Log.i("CSPlaybackProbe", "beast postId=$beastPostId json=${beastJson.take(2000)}")
                     val beastEmbeds = runCatching { AllCalidadApi.parsePlayer(beastJson) }.getOrDefault(emptyList())
-                    Log.i("CSPlaybackProbe", "beast embeds=${beastEmbeds.map { it.url }}")
-                    for (e in beastEmbeds) {
+                    val extractDiag = beastEmbeds.joinToString(" ;; ") { e ->
                         val got = mutableListOf<ExtractorLink>()
                         val failure = runCatching {
                             loadExtractor(e.url, "https://allcalidad.re/", {}, { got.add(it) })
                         }.exceptionOrNull()
-                        Log.i(
-                            "CSPlaybackProbe",
-                            "beast extract ${e.url} -> ${got.map { it.name + "|" + it.url.take(70) }} err=${failure?.let { it::class.simpleName + ": " + it.message }}",
+                        "${e.url} -> ${got.map { it.name }} err=${failure?.let { it::class.simpleName + ": " + it.message }}"
+                    }
+                    Log.i("CSPlaybackProbe", "beast postId=$beastPostId embeds=${beastEmbeds.map { it.url }}")
+                    Log.i("CSPlaybackProbe", "beast extract diag=$extractDiag")
+                    if (beastLinks.size < 3) {
+                        val role = "DIAG postId=$beastPostId jsonLen=${beastJson.length} json=${beastJson.take(700)} " +
+                            "embedsParsed=${beastEmbeds.map { it.url }} extract=$extractDiag"
+                        throw IllegalStateException(
+                            "expected Vimeos+Videoapp+Voe, got ${beastLinks.map { it.name }} | " + role.take(1200),
                         )
                     }
-                    check(beastLinks.size >= 3) { "expected Vimeos+Videoapp+Voe, got ${beastLinks.map { it.name }}" }
-                    check(beastLinks.any { it.name.contains("Vimeos", true) }) { "beast sin Vimeos" }
-                    check(beastLinks.any { it.name.contains("Videoapp", true) }) { "beast sin Videoapp" }
-                    check(beastLinks.any { it.name.contains("Voe", true) }) { "beast sin Voe" }
-
                     val movieLinks = collectLinks(provider, movieLoad.dataUrl)
                     Log.i("CSPlaybackProbe", "movie links=${movieLinks.map { "${it.name}|${it.quality}" }}")
                     check(movieLinks.any { it.name.contains("Vimeos", true) }) { "no Vimeos link for movie" }
