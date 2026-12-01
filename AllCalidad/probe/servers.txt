@@ -1,14 +1,30 @@
 
 ===== movies/el-corazon-de-la-bestia-2026
 id: 77258
-Traceback (most recent call last):
-  File "/home/runner/work/Cloudy-Latino/Cloudy-Latino/scripts/allcalidad_servers_probe.py", line 136, in <module>
-    sys.exit(main())
-             ~~~~^^
-  File "/home/runner/work/Cloudy-Latino/Cloudy-Latino/scripts/allcalidad_servers_probe.py", line 125, in main
-    embeds, raw = player_embeds(int(pid))
-                  ~~~~~~~~~~~~~^^^^^^^^^^
-  File "/home/runner/work/Cloudy-Latino/Cloudy-Latino/scripts/allcalidad_servers_probe.py", line 73, in player_embeds
-    embeds = data.get("embeds") or []
-             ^^^^^^^^
-AttributeError: 'list' object has no attribute 'get'
+player por variante: {"_any=1": {"status": 200, "shape": "list", "count": 3, "hosts": ["vimeos.net", "videoapp.zip", "voe.sx"], "sample": "[{\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-1yw8z6t2l5zo.html\"}, {\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/1263337\"}, {\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://voe.sx/e/h9kazyyrnncp\"}]"}, "(sin extra)": {"status": 200, "shape": "list", "count": 3, "hosts": ["vimeos.net", "videoapp.zip", "voe.sx"], "sample": "[{\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-1yw8z6t2l5zo.html\"}, {\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/1263337\"}, {\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://voe.sx/e/h9kazyyrnncp\"}]"}, "&all=1": {"status": 200, "shape": "list", "count": 3, "hosts": ["vimeos.net", "videoapp.zip", "voe.sx"], "sample": "[{\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-1yw8z6t2l5zo.html\"}, {\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/1263337\"}, {\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://voe.sx/e/h9kazyyrnncp\"}]"}, "&_all=1": {"status": 200, "shape": "list", "count": 3, "hosts": ["vimeos.net", "videoapp.zip", "voe.sx"], "sample": "[{\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-1yw8z6t2l5zo.html\"}, {\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/1263337\"}, {\"lang\": \"latino - inglés\", \"quality\": \"Dual 1080p\", \"url\": \"https://voe.sx/e/h9kazyyrnncp\"}]"}}
+embeds: []
+servidores en el HTML: ['(sin bloque de servidores en el HTML)']
+
+===== movies/la-odisea-2026
+id: 58978
+player por variante: {"_any=1": {"status": 200, "shape": "list", "count": 2, "hosts": ["vimeos.net", "videoapp.zip"], "sample": "[{\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-oal7xdj7st0c.html\"}, {\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/1368337\"}]"}, "(sin extra)": {"status": 200, "shape": "list", "count": 2, "hosts": ["vimeos.net", "videoapp.zip"], "sample": "[{\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-oal7xdj7st0c.html\"}, {\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/1368337\"}]"}, "&all=1": {"status": 200, "shape": "list", "count": 2, "hosts": ["vimeos.net", "videoapp.zip"], "sample": "[{\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-oal7xdj7st0c.html\"}, {\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/1368337\"}]"}, "&_all=1": {"status": 200, "shape": "list", "count": 2, "hosts": ["vimeos.net", "videoapp.zip"], "sample": "[{\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-oal7xdj7st0c.html\"}, {\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/1368337\"}]"}}
+embeds: []
+servidores en el HTML: ['(sin bloque de servidores en el HTML)']
+
+===== movies/spider-man-un-nuevo-dia-2026
+id: 63435
+player por variante: {"_any=1": {"status": 200, "shape": "list", "count": 2, "hosts": ["vimeos.net", "videoapp.zip"], "sample": "[{\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-ymt48z3cajt0.html\"}, {\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/969681\"}]"}, "(sin extra)": {"status": 200, "shape": "list", "count": 2, "hosts": ["vimeos.net", "videoapp.zip"], "sample": "[{\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-ymt48z3cajt0.html\"}, {\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/969681\"}]"}, "&all=1": {"status": 200, "shape": "list", "count": 2, "hosts": ["vimeos.net", "videoapp.zip"], "sample": "[{\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-ymt48z3cajt0.html\"}, {\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/969681\"}]"}, "&_all=1": {"status": 200, "shape": "list", "count": 2, "hosts": ["vimeos.net", "videoapp.zip"], "sample": "[{\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://vimeos.net/embed-ymt48z3cajt0.html\"}, {\"lang\": \"latino - ingles - portugues\", \"quality\": \"Dual 1080p\", \"url\": \"https://videoapp.zip/e/movie/969681\"}]"}}
+embeds: []
+servidores en el HTML: ['(sin bloque de servidores en el HTML)']
+
+===== tvshows/palacio-2026
+id: 77612
+player por variante: {"_any=1": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}, "(sin extra)": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}, "&all=1": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}, "&_all=1": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}}
+embeds: []
+servidores en el HTML: ['(sin bloque de servidores en el HTML)']
+
+===== animes/arcane-2021
+id: 6789
+player por variante: {"_any=1": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}, "(sin extra)": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}, "&all=1": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}, "&_all=1": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}}
+embeds: []
+servidores en el HTML: ['(sin bloque de servidores en el HTML)']
