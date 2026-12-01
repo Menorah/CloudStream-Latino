@@ -15,6 +15,7 @@ import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.loadExtractor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -138,6 +139,25 @@ object PlaybackProbe {
                         "CSPlaybackProbe",
                         "beast links=" + beastLinks.map { it.name } + " count=" + beastLinks.size,
                     )
+                    val beastPostId = AllCalidadApi.parsePlayerPostId(beastLoad.dataUrl)
+                    val beastJson = if (beastPostId != null) {
+                        runCatching {
+                            app.get(AllCalidadApi.buildPlayerUrl(beastPostId), headers = apiHeaders, timeout = 30L).text
+                        }.getOrDefault("")
+                    } else ""
+                    Log.i("CSPlaybackProbe", "beast postId=$beastPostId json=${beastJson.take(2000)}")
+                    val beastEmbeds = runCatching { AllCalidadApi.parsePlayer(beastJson) }.getOrDefault(emptyList())
+                    Log.i("CSPlaybackProbe", "beast embeds=${beastEmbeds.map { it.url }}")
+                    for (e in beastEmbeds) {
+                        val got = mutableListOf<ExtractorLink>()
+                        val failure = runCatching {
+                            loadExtractor(e.url, "https://allcalidad.re/", {}, { got.add(it) })
+                        }.exceptionOrNull()
+                        Log.i(
+                            "CSPlaybackProbe",
+                            "beast extract ${e.url} -> ${got.map { it.name + "|" + it.url.take(70) }} err=${failure?.let { it::class.simpleName + ": " + it.message }}",
+                        )
+                    }
                     check(beastLinks.size >= 3) { "expected Vimeos+Videoapp+Voe, got ${beastLinks.map { it.name }}" }
                     check(beastLinks.any { it.name.contains("Vimeos", true) }) { "beast sin Vimeos" }
                     check(beastLinks.any { it.name.contains("Videoapp", true) }) { "beast sin Videoapp" }
