@@ -176,12 +176,15 @@ object PlaybackProbe {
                     check(beastLinks.any { it.name.contains("Videoapp", true) }) {
                         "beast sin Videoapp: ${beastLinks.map { it.name }}"
                     }
-                    if (voeReport.any { it.contains("[Voe") }) {
+                    // La copia de Voe de un título concreto puede estar caída (404 del propio Voe);
+                    // lo que sí se exige es que el extractor Voe funcione con un enlace vivo.
+                    check(voeReport.any { it.contains("[Voe") }) {
+                        "el extractor Voe no resolvio ningun enlace de prueba: $voeReport"
+                    }
+                    if (voeReport.first().contains("-> [Voe")) {
                         check(beastLinks.any { it.name.contains("Voe", true) }) {
-                            "beast sin Voe pese a extractor sano: ${beastLinks.map { it.name }} | $voeReport"
+                            "beast sin Voe pese a embed vivo: ${beastLinks.map { it.name }}"
                         }
-                    } else {
-                        Log.i("CSPlaybackProbe", "AVISO: el extractor Voe no resolvio ningun enlace de prueba")
                     }
 
                     val movieLinks = collectLinks(provider, movieLoad.dataUrl)

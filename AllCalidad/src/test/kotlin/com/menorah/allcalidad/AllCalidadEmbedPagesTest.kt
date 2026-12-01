@@ -85,4 +85,37 @@ class AllCalidadEmbedPagesTest {
         assertEquals(listOf("Spanish"), parsed.subtitles.map { it.first })
         assertNotNull(AllCalidadApi.formatSubtitleLabel(parsed.subtitles.first().first))
     }
+
+    @Test
+    fun readsFlatPlayerListWithEveryServer() {
+        // Respuesta real de /api/rest/player?post_id=77258 (El corazón de la bestia, 2026):
+        // `data` llega como lista plana, no como objeto con `embeds`.
+        val embeds = AllCalidadApi.parsePlayer(fixture("player_movie_list.json"))
+        assertEquals(
+            listOf(
+                "https://vimeos.net/embed-1yw8z6t2l5zo.html",
+                "https://videoapp.zip/e/movie/1263337",
+                "https://voe.sx/e/h9kazyyrnncp",
+            ),
+            embeds.map { it.url },
+        )
+        assertEquals(listOf("vimeos.net", "videoapp.zip", "voe.sx"), embeds.map { it.server })
+        assertTrue(embeds.all { it.languageTag == "Latino + Inglés" })
+        assertTrue(embeds.all { it.qualityTag == "Dual 1080p" })
+    }
+
+    @Test
+    fun readsPlayerObjectShape() {
+        val embeds = AllCalidadApi.parsePlayer(fixture("player_movie.json"))
+        assertEquals(2, embeds.size)
+        assertEquals("https://vimeos.net/embed-oal7xdj7st0c.html", embeds.first().url)
+        assertEquals("https://videoapp.zip/e/movie/1368337", embeds.last().url)
+        assertTrue(embeds.all { it.languageTag == "Latino + Inglés + Portugués" })
+    }
+
+    @Test
+    fun ignoresPlayerErrorsForSeriesIds() {
+        // Un id de serie/anime contesta {"error":true,"message":"Wrong post type"}.
+        assertTrue(AllCalidadApi.parsePlayer(fixture("player_error.json")).isEmpty())
+    }
 }
