@@ -346,6 +346,41 @@ def videoapp_probe(embed_url: str, referer: str) -> None:
     notice(payload)
 
 
+FIXTURES = {
+    "listing_movies": f"{API}/listing?page=1&post_type=movies&posts_per_page=3",
+    "listing_tvshows": f"{API}/listing?page=1&post_type=tvshows&posts_per_page=2",
+    "listing_genre": f"{API}/listing?page=1&post_type=movies&posts_per_page=2&genres=447",
+    "search": f"{API}/search?query=odisea&post_type=movies,tvshows,animes",
+    "single_movie": f"{API}/single?post_name=la-odisea-2026",
+    "single_series": f"{API}/single?post_name=palacio-2026&post_type=tvshows",
+    "single_anime": f"{API}/single?post_name=arcane-2021&post_type=animes",
+    "episodes": f"{API}/episodes?post_id=77612",
+    "player_movie": f"{API}/player?post_id=58978&_any=1",
+    "player_episode": f"{API}/player?post_id=77614&_any=1",
+    "sliders": f"{API}/sliders?type=movies&posts_per_page=3",
+    "tops": f"{API}/tops?range=all&limit=3&post_type=movies,tvshows,animes",
+}
+
+
+def dump_fixtures(path: str = "allcalidad-fixtures.json") -> None:
+    """Guarda respuestas reales para usarlas como fixtures de las pruebas unitarias."""
+    collected: dict[str, object] = {}
+    for name, url in FIXTURES.items():
+        try:
+            status, final_url, body = fetch(url)
+            collected[name] = {"url": final_url, "status": status, "body": json.loads(body)}
+        except Exception as error:  # noqa: BLE001
+            collected[name] = {"url": url, "error": str(error)[:160]}
+    home = fetch(ROOT + "/home/")[2]
+    site_config = first_match(r"(window\.siteConfig\s*=\s*\{)", home)
+    collected["site_config_present"] = bool(site_config)
+    genres_block = first_match(r"genres:\{(.{0,3000}?)\},\s*years:", home)
+    collected["genres_block"] = genres_block[:2400]
+    pathlib_path = __import__("pathlib").Path(path)
+    pathlib_path.write_text(json.dumps(collected, ensure_ascii=False, indent=1))
+    notice({"kind": "fixtures", "path": path, "keys": sorted(collected.keys())})
+
+
 def main() -> int:
     for path in (
         "/home/",
@@ -543,4 +578,5 @@ def round_two() -> None:
 if __name__ == "__main__":
     code = main()
     round_two()
+    dump_fixtures()
     sys.exit(code)
