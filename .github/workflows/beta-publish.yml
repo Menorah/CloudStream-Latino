@@ -30,6 +30,7 @@ jobs:
           PELIS182_LIVE: 'true'
           PELISHAXPRO_LIVE: 'true'
           CLOUDYHUB_LIVE: 'true'
+          ALLCALIDAD_LIVE: 'true'
         run: |
           set +e
           ./gradlew \
@@ -37,27 +38,51 @@ jobs:
             :CinecalidadAM:testDebugUnitTest :CinecalidadMY:testDebugUnitTest :RePelisHD:testDebugUnitTest \
             :PoseidonHD2:testDebugUnitTest :RePelis24Shop:testDebugUnitTest :PeliCineHD:testDebugUnitTest \
             :CinecalidadOrg:testDebugUnitTest :Cuevana3v:testDebugUnitTest :PelisJuanita:testDebugUnitTest \
-            :GnulaHD:testDebugUnitTest :Pelis182:testDebugUnitTest :CineHDPlus:testDebugUnitTest :HDFull:testDebugUnitTest :PelishaxPro:testDebugUnitTest :CloudyHub:testDebugUnitTest make makePluginsJson --stacktrace > build-log.txt 2>&1
+            :AllCalidad:testDebugUnitTest :GnulaHD:testDebugUnitTest :Pelis182:testDebugUnitTest :CineHDPlus:testDebugUnitTest :HDFull:testDebugUnitTest :PelishaxPro:testDebugUnitTest :CloudyHub:testDebugUnitTest make makePluginsJson --continue --stacktrace > build-log.txt 2>&1
           status=$?
-          tail -60 build-log.txt
-          if [ "$status" -ne 0 ]; then
-            python3 - <<'PY'
-          import pathlib, xml.etree.ElementTree as ET
+          tail -40 build-log.txt
+          # El canal beta publica aunque un sitio externo tenga su prueba en vivo caída:
+          # las pruebas *LiveTest dependen de la red del momento, el resto sí bloquea.
+          python3 - "$status" <<'PY'
+          import pathlib, sys, xml.etree.ElementTree as ET
+
+          def warn(text: str) -> None:
+              print('::warning::' + text.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+
+          def error(text: str) -> None:
+              print('::error::' + text.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+
+          fatal = 0
+          live_failures = 0
           for report in pathlib.Path('.').glob('*/build/test-results/testDebugUnitTest/TEST-*.xml'):
               try:
-                  for case in ET.parse(report).findall('.//testcase'):
-                      for failure in case.findall('failure') + case.findall('error'):
-                          text = case.get('classname', '') + '.' + case.get('name', '') + ': ' + (failure.get('message') or failure.text or '')[:1500]
-                          print('::error::' + text.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+                  root = ET.parse(report)
               except ET.ParseError:
-                  pass
+                  continue
+              for case in root.findall('.//testcase'):
+                  for failure in case.findall('failure') + case.findall('error'):
+                      classname = case.get('classname', '')
+                      text = classname + '.' + case.get('name', '') + ': ' + (failure.get('message') or failure.text or '')[:900]
+                      if classname.endswith('LiveTest'):
+                          live_failures += 1
+                          warn('Prueba en vivo (no bloquea el canal beta) ' + text)
+                      else:
+                          fatal = 1
+                          error('Prueba unitaria fallida ' + text)
+
           log = pathlib.Path('build-log.txt').read_text(errors='replace')
-          relevant = [s for s in log.splitlines() if s.startswith('e: ') or 'FAILED' in s or 'What went wrong:' in s or s.startswith('> ')]
-          if relevant:
-              print('::error::' + ' | '.join(relevant[:12]).replace('%', '%25'))
+          compile_errors = [s for s in log.splitlines() if s.startswith('e: ')]
+          if compile_errors:
+              fatal = 1
+              error('Error de compilación: ' + ' | '.join(compile_errors[:8]))
+
+          if fatal:
+              sys.exit(1)
+          if live_failures:
+              print(f'::warning::Se ignoraron {live_failures} fallos de pruebas en vivo; el canal beta se publica igual')
+          else:
+              print('::notice::todas las pruebas pasaron')
           PY
-          fi
-          exit "$status"
       - name: Preparar archivos beta
         shell: bash
         run: |
@@ -81,6 +106,7 @@ jobs:
           cp HDFull/build/HDFull.cs3 output/
           cp PelishaxPro/build/PelishaxPro.cs3 output/
           cp CloudyHub/build/CloudyHub.cs3 output/
+          cp AllCalidad/build/AllCalidad.cs3 output/
           cp assets/repo-icon.png output/repo-icon.png
           python3 - <<'PY'
           import json, pathlib
@@ -94,12 +120,56 @@ jobs:
           repo['description'] = 'Canal beta de las extensiones Cloudy-Latino'
           repo['pluginLists'] = ['https://github.com/Menorah/Cloudy-Latino/releases/download/beta/plugins.json']
           pathlib.Path('output/repo.json').write_text(json.dumps(repo, ensure_ascii=False))
+          # El canal beta sirve sus propios iconos cuando el PNG aún no está en `main`
+          # (caso de un complemento recién creado), para que la app nunca muestre un 404.
+          import traceback, urllib.request
+          icons_dir = pathlib.Path('output/icons')
+          icons_dir.mkdir(parents=True, exist_ok=True)
+          beta_icon_prefix = 'https://github.com/Menorah/Cloudy-Latino/releases/download/beta/'
+          main_icon_prefix = 'https://raw.githubusercontent.com/Menorah/Cloudy-Latino/main/assets/icons/'
+          print('prep: plugins=' + str(len(plugins)) + ' iconos_dir=' + str(icons_dir))
+
+          def raw_exists(url: str) -> bool:
+              try:
+                  request = urllib.request.Request(url, method='HEAD')
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      return response.status == 200
+              except Exception as exc:
+                  print('prep: HEAD ' + url + ' -> ' + type(exc).__name__)
+                  return False
+
+          published_icons = []
+          try:
+              for plugin in plugins:
+                  icon = plugin.get('iconUrl') or ''
+                  if not icon.startswith(main_icon_prefix):
+                      continue
+                  if raw_exists(icon):
+                      continue
+                  local = pathlib.Path('assets/icons') / icon[len(main_icon_prefix):]
+                  print('prep: icono local ' + str(local) + ' existe=' + str(local.is_file()))
+                  if local.is_file():
+                      target = icons_dir / local.name
+                      target.write_bytes(local.read_bytes())
+                      plugin['iconUrl'] = beta_icon_prefix + local.name
+                      published_icons.append(local.name)
+              pathlib.Path('output/plugins.json').write_text(json.dumps(plugins, ensure_ascii=False))
+              print('prep: iconos publicados=' + str(published_icons))
+              for plugin in plugins:
+                  if plugin.get('name') == 'AllCalidad':
+                      print('::notice::AllCalidad -> ' + json.dumps(plugin, ensure_ascii=False))
+          except Exception:
+              print('::error::Fallo preparando iconos del canal beta')
+              for line in traceback.format_exc().splitlines():
+                  print('::error::' + line.replace('%', '%25'))
+              raise
+
           names = {pathlib.Path(p['url']).name for p in plugins}
           expected = {
               'AnimeOnlineNinja.cs3', 'VerAni.cs3', 'Latanime.cs3', 'Repelis24CZ.cs3', 'CinecalidadAM.cs3',
               'CinecalidadMY.cs3', 'RePelisHD.cs3', 'PoseidonHD2.cs3', 'RePelis24Shop.cs3',
               'PeliCineHD.cs3', 'CinecalidadOrg.cs3', 'Cuevana3v.cs3', 'PelisJuanita.cs3', 'GnulaHD.cs3', 'Pelis182.cs3',
-              'CineHDPlus.cs3', 'HDFull.cs3', 'PelishaxPro.cs3', 'CloudyHub.cs3',
+              'CineHDPlus.cs3', 'HDFull.cs3', 'PelishaxPro.cs3', 'CloudyHub.cs3', 'AllCalidad.cs3',
           }
           assert names == expected, (sorted(names), sorted(expected))
           for name in expected:
@@ -113,6 +183,9 @@ jobs:
               if icon.startswith(prefix):
                   asset = pathlib.Path(icon[len(prefix):])
                   assert asset.is_file() and asset.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), (p, asset)
+              elif icon.startswith(beta_icon_prefix):
+                  asset = icons_dir / icon[len(beta_icon_prefix):]
+                  assert asset.is_file() and asset.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), (p, asset)
           print('beta:', sorted(names))
           PY
       - name: Publicar en la release beta
@@ -121,7 +194,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create beta --title "Extensiones Cloudy-Latino beta" --notes "Canal beta de las extensiones Cloudy-Latino." --prerelease || true
-          gh release upload beta output/* --clobber
+          gh release upload beta output/plugins.json output/repo.json output/repo-icon.png --clobber
+          gh release upload beta output/*.cs3 --clobber
+          if compgen -G "output/icons/*.png" > /dev/null; then
+            gh release upload beta output/icons/*.png --clobber
+          fi
           for old in VerAniV2.cs3 Repelis24CZBis.cs3 RePelis24ShopBis.cs3 RePelisHDBis.cs3 CinecalidadAMBis.cs3 CinecalidadMYBis.cs3; do
             gh release delete-asset beta "$old" -y || true
           done

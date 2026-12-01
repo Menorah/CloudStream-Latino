@@ -1,0 +1,39 @@
+{
+  "error": false,
+  "message": "",
+  "data": {
+    "_id": 6789,
+    "title": "Arcane (2021)",
+    "overview": "Mientras la discordia separa las ciudades gemelas de Piltóver y Zaun, dos hermanas se enfrentan en una guerra feroz entre tecnologías mágicas y convicciones opuestas.",
+    "slug": "arcane-2021",
+    "images": {
+      "poster": "/thumbs/5e550d516b252b5d3e9a239590372fed_hd.webp",
+      "backdrop": "/backdrops/5e550d516b252b5d3e9a239590372fed.webp",
+      "logo": "/logos/5e550d516b252b5d3e9a239590372fed.webp"
+    },
+    "trailer": "",
+    "rating": "8.8",
+    "genres": [
+      51,
+      156,
+      273,
+      658,
+      677
+    ],
+    "quality": [
+      61855,
+      61856
+    ],
+    "years": [
+      1442
+    ],
+    "type": "animes",
+    "release_date": "2021-11-06",
+    "last_update": "2026-11-18 06:32:55",
+    "vote_count": "",
+    "runtime": "0.0",
+    "original_title": "Arcane",
+    "gallery": "/sYXLeu5usz6yEz0k00FYvtEdodD.jpg\n/wQEW3xLrQAThu1GvqpsKQyejrYS.jpg\n/q8eejQcg1bAqImEV8jh8RtBD4uH.jpg\n/h3lxWQgiyWxgV5wFxfKFkA8y0Aq.jpg\n/rkB4LyZHo1NHXFEDHl9vSD9r1lI.jpg\n/cJ0vEnEGWZDv2a5SRRRGxtRTlPm.jpg\n/4ACkRHJCMXdNUUBem3Z0n1CclKf.jpg\n/cmSHWazuSaXJWGPQo1A7sPT33ac.jpg\n/ePbLKxS5sKnSGSgZt9XWB0jYmX7.jpg\n/b2htodYjErlpcMu8X34kTvmx52b.jpg",
+    "tagline": ""
+  }
+}

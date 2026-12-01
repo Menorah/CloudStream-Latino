@@ -1,0 +1,30 @@
+name: Sonda servidores AllCalidad
+# Compara los servidores que devuelve la API `player` con los que muestra la ficha del sitio.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/**']
+    paths: ['scripts/allcalidad_servers_probe.py', '.github/workflows/allcalidad-servers-probe.yml']
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sondear servidores
+        shell: bash
+        run: |
+          python3 scripts/allcalidad_servers_probe.py > AllCalidad/probe/servers.txt 2>&1 || true
+          cat AllCalidad/probe/servers.txt
+      - name: Publicar salida en la rama
+        if: always()
+        shell: bash
+        run: |
+          git config user.name "Cloudy Probe"
+          git config user.email "probe@users.noreply.github.com"
+          git add AllCalidad/probe
+          git commit -m "AllCalidad servers probe output" || exit 0
+          git pull --rebase origin "$GITHUB_REF_NAME" || true
+          git push origin "HEAD:$GITHUB_REF_NAME"

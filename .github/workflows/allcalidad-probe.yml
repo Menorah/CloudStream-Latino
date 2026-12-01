@@ -1,0 +1,36 @@
+name: Sondeo AllCalidad
+# Diagnóstico de solo lectura del sitio. Publica la salida en la rama actual para
+# poder revisarla desde el entorno del agente (no se ejecuta en main).
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/**']
+    paths:
+      - scripts/allcalidad_probe.py
+      - .github/workflows/allcalidad-probe.yml
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar dependencias
+        run: python3 -m pip install --quiet beautifulsoup4
+      - name: Sondear allcalidad.re (catálogo, fichas, API, reproductores)
+        shell: bash
+        run: |
+          mkdir -p AllCalidad/probe
+          python3 scripts/allcalidad_probe.py > AllCalidad/probe/output.txt 2>&1 || true
+          grep -o '::notice::.*' AllCalidad/probe/output.txt | sed 's/::notice:://' | head -80 || true
+          wc -c AllCalidad/probe/output.txt
+      - name: Publicar salida en la rama
+        shell: bash
+        run: |
+          git config user.name "Cloudy Probe"
+          git config user.email "probe@users.noreply.github.com"
+          git add AllCalidad/probe/output.txt AllCalidad/probe/fixtures.json
+          git commit -m "AllCalidad probe output" || exit 0
+          git pull --rebase origin "$GITHUB_REF_NAME" || true
+          git push origin "HEAD:$GITHUB_REF_NAME"

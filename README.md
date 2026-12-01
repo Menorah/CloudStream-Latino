@@ -4,6 +4,7 @@ Repositorio de extensiones no oficiales en **español latino (`mx`)** para Cloud
 
 ## Complementos incluidos
 
+- **AllCalidad** (películas, series y animes; catálogo, búsqueda, temporadas y reproducción HLS desde Vimeos/Videoapp)
 - **CloudyHub** (meta-catálogo TMDB + MDBList con canales por plataforma de streaming, filtros de audio y enlaces desde tus complementos ya instalados)
 - **AnimeOnlineNinja** (anime y películas)
 - **Latanime** (anime, películas y OVAs)
