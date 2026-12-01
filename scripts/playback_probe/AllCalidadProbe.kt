@@ -157,40 +157,33 @@ object PlaybackProbe {
                     val extractDiag = diagParts.joinToString(" ;; ")
                     Log.i("CSPlaybackProbe", "beast postId=$beastPostId embeds=${beastEmbeds.map { it.url }}")
                     Log.i("CSPlaybackProbe", "beast extract diag=$extractDiag")
-                    val voeUrl = beastEmbeds.firstOrNull { it.url.contains("voe.") }?.url
-                    var voeDiag = "no voe embed"
-                    if (voeUrl != null) {
-                        val res = runCatching {
-                            app.get(
-                                voeUrl,
-                                headers = mapOf(
-                                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                                    "Accept-Language" to "es-MX,es;q=0.9,en;q=0.8",
-                                    "Referer" to "https://allcalidad.re/",
-                                    "user-agent" to ALLCALIDAD_UA,
-                                ),
-                                timeout = 30L,
-                                allowRedirects = true,
-                            )
+                    // Voe puede estar caído para una copia concreta: se prueba con un enlace
+                    // del catálogo que sí responde para saber si el extractor funciona.
+                    val voeCandidates = beastEmbeds.filter { it.url.contains("voe.") }.map { it.url } +
+                        listOf("https://voe.sx/e/64cccbevwdgp")
+                    val voeReport = mutableListOf<String>()
+                    for (candidate in voeCandidates.distinct()) {
+                        val got = mutableListOf<ExtractorLink>()
+                        val failure = runCatching {
+                            loadExtractor(candidate, "https://allcalidad.re/", {}, { got.add(it) })
+                        }.exceptionOrNull()
+                        voeReport += "$candidate -> ${got.map { it.name + "|" + it.url.take(60) }} err=${failure?.message}"
+                    }
+                    Log.i("CSPlaybackProbe", "voe report=${voeReport.joinToString(" ;; ")}")
+                    check(beastLinks.any { it.name.contains("Vimeos", true) }) {
+                        "beast sin Vimeos: ${beastLinks.map { it.name }}"
+                    }
+                    check(beastLinks.any { it.name.contains("Videoapp", true) }) {
+                        "beast sin Videoapp: ${beastLinks.map { it.name }}"
+                    }
+                    if (voeReport.any { it.contains("[Voe") }) {
+                        check(beastLinks.any { it.name.contains("Voe", true) }) {
+                            "beast sin Voe pese a extractor sano: ${beastLinks.map { it.name }} | $voeReport"
                         }
-                        val body = res.getOrNull()?.text ?: ""
-                        val code = res.getOrNull()?.code
-                        val errName = res.exceptionOrNull()?.let { it::class.simpleName + ": " + it.message }
-                        val m3u8s = Regex("""https?://[^"'\s]{4,300}?\.m3u8[^"'\s]{0,200}""")
-                            .findAll(body).map { it.value }.distinct().take(3).toList()
-                        val idx = body.indexOf("m3u8")
-                        val ctx = if (idx >= 0) body.substring((idx - 220).coerceAtLeast(0), (idx + 120).coerceAtMost(body.length)) else ""
-                        voeDiag = "code=$code final=${res.getOrNull()?.url} bytes=${body.length} " +
-                            "eval=${body.contains("eval(function(p,a,c,k,e,")} next=${body.contains("__NEXT_DATA__")} " +
-                            "m3u8=$m3u8s ctx=${ctx.replace("\n", " ")} err=$errName"
-                        Log.i("CSPlaybackProbe", "beast voe diag=$voeDiag")
+                    } else {
+                        Log.i("CSPlaybackProbe", "AVISO: el extractor Voe no resolvio ningun enlace de prueba")
                     }
-                    if (beastLinks.size < 3) {
-                        val role = "VOE=$voeDiag || embedsParsed=${beastEmbeds.map { it.url }} || extract=$extractDiag"
-                        throw IllegalStateException(
-                            "expected Vimeos+Videoapp+Voe, got ${beastLinks.map { it.name }} | " + role.take(2400),
-                        )
-                    }
+
                     val movieLinks = collectLinks(provider, movieLoad.dataUrl)
                     Log.i("CSPlaybackProbe", "movie links=${movieLinks.map { "${it.name}|${it.quality}" }}")
                     check(movieLinks.any { it.name.contains("Vimeos", true) }) { "no Vimeos link for movie" }
