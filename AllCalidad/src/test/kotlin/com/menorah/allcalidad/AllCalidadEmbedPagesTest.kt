@@ -1,0 +1,89 @@
+package com.menorah.allcalidad
+
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Pruebas contra las páginas reales del reproductor guardadas desde allcalidad.re
+ * (`vimeos_movie_embed.html`, `vimeos_episode_embed.html`) y las fichas que las montan.
+ */
+class AllCalidadEmbedPagesTest {
+
+    private fun fixture(name: String): String =
+        checkNotNull(AllCalidadEmbedPagesTest::class.java.getResourceAsStream("/$name")) {
+            "No se encontró el recurso de prueba $name"
+        }.use { it.readBytes().decodeToString() }
+
+    @Test
+    fun unpacksRealMoviePlayer() {
+        val html = fixture("vimeos_movie_embed.html")
+        val unpacked = AllCalidadPacker.unpackAll(html)
+        assertEquals(1, unpacked.size)
+        assertTrue("el payload real ronda 6 KB, fue ${unpacked.first().length}", unpacked.first().length > 5000)
+        assertTrue(unpacked.first().contains("sources:"))
+        assertTrue(unpacked.first().contains("tracks:"))
+    }
+
+    @Test
+    fun parsesRealMovieStreamAndSubtitles() {
+        val parsed = AllCalidadVimeosParser.parse(
+            fixture("vimeos_movie_embed.html"),
+            "https://vimeos.net/embed-oal7xdj7st0c.html",
+        )
+        assertEquals(1, parsed.streams.size)
+        val stream = parsed.streams.first()
+        assertTrue("host del master: $stream", stream.startsWith("https://p8.vimeos.zip/hls2/"))
+        assertTrue("conserva el token y el espejo: $stream", stream.contains("srv=s1") && stream.contains("t="))
+        assertEquals(listOf("English", "Spanish"), parsed.subtitles.map { it.first })
+        assertTrue(parsed.subtitles.all { it.second.startsWith("https://s1.vimeos.net/vtt/") })
+        assertFalse(parsed.subtitles.any { it.second.contains("empty.srt") })
+        assertEquals(ExtractorLinkType.M3U8, streamTypeOf(stream))
+    }
+
+    @Test
+    fun parsesRealEpisodeStreamAndPortugueseSubtitles() {
+        val parsed = AllCalidadVimeosParser.parse(
+            fixture("vimeos_episode_embed.html"),
+            "https://vimeos.net/embed-9s3o8zxwad89.html",
+        )
+        assertEquals(1, parsed.streams.size)
+        assertTrue("host del master: ${parsed.streams.first()}", parsed.streams.first().startsWith("https://s11.vimeos.net/hls2/"))
+        assertEquals(listOf("Spanish", "English", "Portuguese"), parsed.subtitles.map { it.first })
+    }
+
+    @Test
+    fun readsPlayersFromRealDetailPages() {
+        val movieEmbeds = AllCalidadApi.parseEmbedUrlsFromHtml(fixture("detail_movie_page.html"))
+        assertTrue("ficha de película: $movieEmbeds", movieEmbeds.contains("https://vimeos.net/embed-oal7xdj7st0c.html"))
+
+        val episodeEmbeds = AllCalidadApi.parseEmbedUrlsFromHtml(fixture("detail_episode_page.html"))
+        assertTrue("ficha de episodio: $episodeEmbeds", episodeEmbeds.contains("https://vimeos.net/embed-9s3o8zxwad89.html"))
+        assertTrue(episodeEmbeds.none { it.contains(".m3u8") || it.contains(".vtt") })
+    }
+
+    @Test
+    fun normalizesSubtitleLabelsToSpanish() {
+        assertEquals("Inglés", AllCalidadApi.formatSubtitleLabel("English"))
+        assertEquals("Español", AllCalidadApi.formatSubtitleLabel("Spanish"))
+        assertEquals("Portugués", AllCalidadApi.formatSubtitleLabel("Portuguese"))
+        assertEquals("Español", AllCalidadApi.formatSubtitleLabel("es"))
+        assertEquals("Subtítulos", AllCalidadApi.formatSubtitleLabel("  "))
+        assertEquals("Forzados", AllCalidadApi.formatSubtitleLabel("forzados"))
+    }
+
+    @Test
+    fun supportsDirectMp4Players() {
+        val html = """<script>player.setup({sources:[{file:"https://cdn.goodstream.one/v/abc/master.mp4?token=1"}],
+            tracks:[{file:"https://cdn.goodstream.one/v/abc/es.vtt",label:"Spanish",kind:"captions"}]});</script>"""
+        val parsed = AllCalidadVimeosParser.parse(html, "https://goodstream.one/e/abc")
+        assertEquals(1, parsed.streams.size)
+        assertEquals("https://cdn.goodstream.one/v/abc/master.mp4?token=1", parsed.streams.first())
+        assertEquals(ExtractorLinkType.VIDEO, streamTypeOf(parsed.streams.first()))
+        assertEquals(listOf("Spanish"), parsed.subtitles.map { it.first })
+        assertNotNull(AllCalidadApi.formatSubtitleLabel(parsed.subtitles.first().first))
+    }
+}

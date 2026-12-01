@@ -211,6 +211,57 @@ internal object AllCalidadApi {
         }
     }
 
+    private val EMBED_HOST_REGEX = Regex(
+        """https?://(?:[a-z0-9-]+\.)*(?:vimeos\.(?:net|zip)|videoapp\.(?:zip|la)|goodstream\.(?:one|to)|otp\.(?:one|stream))(/[^\s"'<>]*)?""",
+    )
+    private val EMBED_FILE_REGEX = Regex("""embed-[A-Za-z0-9]+\.html""")
+    private val EMBED_PATH_REGEX = Regex("""/e/(?:movie|tv)/[A-Za-z0-9/_-]+""")
+    private val IFRAME_SRC_REGEX = Regex("""<iframe[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Reproductores que el tema escribe en el HTML de fichas y episodios
+     * (`vimeos.net/embed-<id>.html`, `videoapp.zip/e/movie/<tmdb>`, `goodstream.one/...`).
+     * Acepta URLs absolutas, protocolo relativo («//vimeos.net/...») y el `src` del
+     * `<iframe>` aunque venga como ruta relativa, porque el player se monta en cliente.
+     */
+    fun parseEmbedUrlsFromHtml(html: String): List<String> {
+        if (html.isBlank()) return emptyList()
+        val found = linkedSetOf<String>()
+        EMBED_HOST_REGEX.findAll(html).forEach { match ->
+            normalizeHttpsUrl(match.value)?.let { found += it }
+        }
+        IFRAME_SRC_REGEX.findAll(html).forEach { match ->
+            normalizeEmbedCandidate(match.groupValues[1])?.let { found += it }
+        }
+        return found.filter { url ->
+            url.startsWith("https://") &&
+                !url.contains(".m3u8", true) &&
+                !url.contains(".mp4", true) &&
+                !url.contains(".vtt", true)
+        }.toList()
+    }
+
+    private fun normalizeEmbedCandidate(raw: String): String? {
+        val value = raw.trim()
+        if (value.isBlank() || value.startsWith("data:", true)) return null
+        normalizeHttpsUrl(value)?.let { url -> if (EMBED_HOST_REGEX.containsMatchIn(url)) return url }
+        EMBED_FILE_REGEX.find(value)?.value?.let { return "https://vimeos.net/$it" }
+        EMBED_PATH_REGEX.find(value)?.value?.let { return "https://videoapp.zip$it" }
+        return null
+    }
+
+    /** Etiquetas de subtítulos del reproductor (`English`, `Spanish`, `pt`...) en español. */
+    fun formatSubtitleLabel(raw: String): String {
+        val low = raw.lowercase().trim()
+        return when {
+            low.isBlank() -> "Subtítulos"
+            "spanish" in low || "español" in low || "espanol" in low || "latino" in low || low == "es" -> "Español"
+            "english" in low || "inglés" in low || "ingles" in low || low == "en" -> "Inglés"
+            "portugu" in low || low == "pt" || low == "pt-br" -> "Portugués"
+            else -> raw.trim().replaceFirstChar { it.uppercase() }
+        }
+    }
+
     fun cleanTitle(raw: String): String {
         val title = decodeText(raw)
         return title.replace(TITLE_YEAR_REGEX, "").trim().ifBlank { title }

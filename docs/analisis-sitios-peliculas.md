@@ -245,8 +245,44 @@ Implementación (módulo `AllCalidad/`):
   relativas, `cf`, espejos, calidades e iframes); `AllCalidadLiveTest` corre contra el sitio
   real cuando `ALLCALIDAD_LIVE=true` (canal beta) y comprueba listados, búsqueda, fichas,
   episodios, taxonomías y que el master de Vimeos responda `#EXTM3U`.
-- Diagnóstico reproducible: `scripts/allcalidad_probe.py` + workflow `Sondeo AllCalidad`
-  (volcado en `AllCalidad/probe/`).
+- Diagnóstico reproducible: `scripts/allcalidad_probe.py` + workflows `Sondeo AllCalidad` y
+  `Material AllCalidad` (volcados en `AllCalidad/probe/`).
+
+Material analizado (ZIP compartido por el usuario en tmpfiles.org, 11 MB, descargado en CI
+con `Material AllCalidad` y guardado en `AllCalidad/probe/site/`): portada, listados de
+películas/series/animes, búsqueda real («casa»), página de género, ficha de película, ficha de
+serie, página de episodio con selector de temporada, página 404 y **las dos páginas reales del
+reproductor Vimeos** (`embed-oal7xdj7st0c.html` de la película y `embed-9s3o8zxwad89.html` del
+episodio), además del logo oficial `logo_4.png` (573×123, PNG).
+
+Lo que revelaron esos archivos:
+
+- `window.siteConfig.customLogo='/logo_4.png'`: el logo oficial es el que ahora usa el
+  complemento (`assets/icons/allcalidad.png`, recorte del logotipo sobre baldosa oscura).
+- Portada real: **Tendencias**, **Últimas películas**, **Últimas series**, **Últimos animes**
+  (el resto de bloques son publirreportajes de Netflix/Disney/ViX, que no se importan).
+  El complemento ya ofrecía esas cuatro y añade sliders, tops, 19 géneros y 3 años.
+- `siteConfig.facadeHeadLinks` confirma el menú `Inicio /home`, `Películas /peliculas`,
+  `Series /series`, `Animes /animes` y **Top IMDB `/tops`** (la ruta `/top/` que se probó antes
+  no existe: por eso daba 404).
+- `siteConfig.embedsOrder = {'vimeos.net':[], 'goodstream.one':[], 'otp':[]}` y
+  `siteConfig.player.reco=['goodstream']`: además de Vimeos/Videoapp el tema puede inyectar
+  **otros reproductores**; se añadió un extractor genérico que desempaqueta el HTML, acepta
+  `m3u8` **y `mp4`** y, si el host solo publica un `<iframe>`, delega en el extractor de Vimeos.
+- `siteConfig.player.servers` = `1fichier.com`, `1cloudfile.com`, `mediafire.com`, `mega.nz`,
+  `megaup.net` con contraseña por defecto `cc`: son descargas DDL (no reproducibles en el
+  reproductor de CloudStream), por eso no se publican como enlaces.
+- Las fichas escriben el reproductor directamente en el HTML (`<iframe src="...embed-<id>.html">`),
+  igual que los episodios enlazados como `/episodio/<slug>`: se añadió un **respaldo HTML** para
+  cuando la API `player` no responde y soporte de enlaces profundos a `/episodio/...`.
+- Config real del reproductor: `sources[].file` con el master HLS (`p8.vimeos.zip/hls2/...`,
+  `s11.vimeos.net/hls2/...`), `tracks[]` con `English` (por defecto), `Spanish`, `Portuguese` y
+  un `Upload captions` vacío (`/srt/empty.srt`) que se descarta, `duration` en segundos e
+  `image` de portada. Los subtítulos ahora se muestran como **Español / Inglés / Portugués**.
+- Las dos páginas reales del reproductor y las dos fichas se guardaron como fixtures
+  (`AllCalidad/src/test/resources/`) y hay pruebas nuevas (`AllCalidadEmbedPagesTest`) que
+  verifican el desempaquetado, el master exacto, los subtítulos y la lectura de reproductores
+  desde el HTML, incluida una ruta `mp4` de un host alternativo.
 
 Verificación real en CloudStream pre-release + Media3 ExoPlayer (run 46715447703,
 workflow `Reproducción real AllCalidad`, sonda `scripts/playback_probe/AllCalidadProbe.kt`):

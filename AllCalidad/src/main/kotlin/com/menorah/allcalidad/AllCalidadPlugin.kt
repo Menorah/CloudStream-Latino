@@ -10,5 +10,6 @@ class AllCalidadPlugin : Plugin() {
         registerMainAPI(AllCalidadProvider())
         registerExtractorAPI(AllCalidadVimeosExtractor())
         registerExtractorAPI(AllCalidadVideoappExtractor())
+        registerExtractorAPI(AllCalidadGenericExtractor())
     }
 }

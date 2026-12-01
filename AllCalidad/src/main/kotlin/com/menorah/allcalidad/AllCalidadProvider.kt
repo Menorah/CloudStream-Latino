@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class AllCalidadProvider : MainAPI() {
     override var mainUrl = AllCalidadApi.BASE
@@ -79,6 +80,7 @@ class AllCalidadProvider : MainAPI() {
 
     private val vimeosExtractor = AllCalidadVimeosExtractor()
     private val videoappExtractor = AllCalidadVideoappExtractor()
+    private val genericExtractor = AllCalidadGenericExtractor()
 
     @Volatile
     private var genreCatalog: Map<Int, AllCalidadTax> = AllCalidadApi.DEFAULT_GENRES.associateBy { it.id }
@@ -342,12 +344,24 @@ class AllCalidadProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit,
     ): Boolean {
-        val postId = AllCalidadApi.parsePlayerPostId(data) ?: resolvePostIdFromSiteUrl(data) ?: return false
-        val embeds = runCatching { loadEmbeds(postId) }.getOrDefault(emptyList())
+        val postId = AllCalidadApi.parsePlayerPostId(data) ?: resolvePostIdFromSiteUrl(data)
+        val embeds = when {
+            postId != null -> runCatching { loadEmbeds(postId) }.getOrDefault(emptyList())
+            else -> emptyList()
+        }.ifEmpty {
+            // Respaldo: las fichas y los enlaces profundos (/episodio/..., /temporada/...)
+            // escriben los reproductores directamente en el HTML.
+            if (AllCalidadApi.siteUrl(data)) {
+                runCatching { embedsFromSitePage(data) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+        }
         if (embeds.isEmpty()) return false
 
         val pageReferer = "${AllCalidadApi.BASE}/"
         val emitted = AtomicBoolean(false)
+        val emittedCount = AtomicInteger(0)
         val seen = Collections.synchronizedSet(mutableSetOf<String>())
         val lock = Any()
 
@@ -359,6 +373,7 @@ class AllCalidadProvider : MainAPI() {
             if (seen.add(key)) {
                 synchronized(lock) {
                     emitted.set(true)
+                    emittedCount.incrementAndGet()
                     callback(link)
                 }
             }
@@ -386,7 +401,22 @@ class AllCalidadProvider : MainAPI() {
                         callback = safeLink,
                     )
 
-                    else -> loadExtractor(embed.url, pageReferer, safeSubtitle, safeLink)
+                    else -> {
+                        val before = emittedCount.get()
+                        runCatching {
+                            genericExtractor.extract(
+                                url = embed.url,
+                                referer = pageReferer,
+                                displayName = AllCalidadApi.formatSourceLabel(embed, hostName(embed)),
+                                qualityLabel = embed.qualityTag,
+                                subtitleCallback = safeSubtitle,
+                                callback = safeLink,
+                            )
+                        }
+                        if (emittedCount.get() == before) {
+                            loadExtractor(embed.url, pageReferer, safeSubtitle, safeLink)
+                        }
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -405,6 +435,33 @@ class AllCalidadProvider : MainAPI() {
         val firstEpisode = runCatching { loadEpisodes(postId) }.getOrDefault(emptyList()).firstOrNull()
             ?: return emptyList()
         return AllCalidadApi.parsePlayer(getJson(AllCalidadApi.buildPlayerUrl(firstEpisode.id)))
+    }
+
+    private fun hostName(embed: AllCalidadEmbed): String =
+        embed.server.ifBlank { "Recomendado" }
+            .removeSuffix(".one").removeSuffix(".zip").removeSuffix(".net")
+            .replaceFirstChar { it.uppercase() }
+
+    private suspend fun embedsFromSitePage(url: String): List<AllCalidadEmbed> {
+        require(AllCalidadApi.siteUrl(url)) { "Dirección fuera de AllCalidad" }
+        val response = app.get(
+            url,
+            headers = mapOf(
+                "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language" to "es-MX,es;q=0.9,en;q=0.8",
+                "user-agent" to ALLCALIDAD_UA,
+            ),
+            timeout = 25L,
+        )
+        if (!response.isSuccessful) return emptyList()
+        return AllCalidadApi.parseEmbedUrlsFromHtml(response.text).map { embedUrl ->
+            AllCalidadEmbed(
+                url = embedUrl,
+                languageTag = "Idioma no indicado",
+                qualityTag = null,
+                server = runCatching { java.net.URI(embedUrl).host.orEmpty().removePrefix("www.") }.getOrDefault(""),
+            )
+        }
     }
 
     private suspend fun resolvePostIdFromSiteUrl(data: String): Long? {

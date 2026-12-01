@@ -66,8 +66,8 @@ internal object AllCalidadVimeosParser {
     private val STREAM_ASSIGNMENT_REGEX = Regex(
         """["']?(?:hls|hls2|hls3|hls4|file|src|url|stream|source|playlist)["']?\s*[:=]\s*["']([^"']+)["']""",
     )
-    private val ABSOLUTE_STREAM_REGEX = Regex("""https?://[^\s"'<>]+\.m3u8[^\s"'<>]*""")
-    private val RELATIVE_STREAM_REGEX = Regex("""["'](/[^\s"'<>]+\.m3u8[^\s"'<>]*)["']""")
+    private val ABSOLUTE_STREAM_REGEX = Regex("""https?://[^\s"'<>]+\.(?:m3u8|mp4)[^\s"'<>]*""")
+    private val RELATIVE_STREAM_REGEX = Regex("""["'](/[^\s"'<>]+\.(?:m3u8|mp4)[^\s"'<>]*)["']""")
     private val TRACK_FILE_REGEX = Regex("""file\s*:\s*["']([^"']+)["']""")
     private val TRACK_LABEL_REGEX = Regex("""label\s*:\s*["']([^"']+)["']""")
     private val TRACK_KIND_REGEX = Regex("""kind\s*:\s*["']([^"']+)["']""")
@@ -122,7 +122,7 @@ internal object AllCalidadVimeosParser {
         for (block in blocks) {
             for (found in STREAM_ASSIGNMENT_REGEX.findAll(block)) {
                 val value = found.groupValues[1].trim()
-                if (!value.contains(".m3u8", ignoreCase = true)) continue
+                if (!value.contains(".m3u8", ignoreCase = true) && !value.contains(".mp4", ignoreCase = true)) continue
                 resolve(value, baseUrl, origin)?.let { streams += it }
             }
             ABSOLUTE_STREAM_REGEX.findAll(block).forEach { streams += it.value.replace("\\/", "/") }
@@ -186,6 +186,9 @@ internal object AllCalidadVimeosParser {
     }
 }
 
+internal fun streamTypeOf(url: String): ExtractorLinkType =
+    if (url.contains(".m3u8", ignoreCase = true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+
 internal fun qualityValueFor(label: String?): Int {
     val low = label?.lowercase().orEmpty()
     Regex("""(2160|1080|720|480|360|240)""").find(low)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { height ->
@@ -204,6 +207,45 @@ internal fun qualityValueFor(label: String?): Int {
         "hd" in low || "dual" in low -> 1080
         "cam" in low || "ts" == low -> 240
         else -> 1080
+    }
+}
+
+/**
+ * Registra en CloudStream los enlaces y subtítulos obtenidos de un reproductor
+ * (Vimeos, Videoapp o cualquier host desconocido que sirva un m3u8/mp4 embebido).
+ */
+internal suspend fun emitAllCalidadStreams(
+    parsed: AllCalidadVimeosParser.Parsed,
+    pageUrl: String,
+    displayName: String,
+    qualityLabel: String?,
+    subtitleCallback: (SubtitleFile) -> Unit,
+    callback: (ExtractorLink) -> Unit,
+) {
+    for ((label, subUrl) in parsed.subtitles) {
+        subtitleCallback(newSubtitleFile(AllCalidadApi.formatSubtitleLabel(label), subUrl))
+    }
+    if (parsed.streams.isEmpty()) return
+    val origin = AllCalidadVimeosParser.originOf(pageUrl)
+    val streamHeaders = mapOf(
+        "Origin" to origin,
+        "Referer" to "$origin/",
+        "user-agent" to ALLCALIDAD_UA,
+    )
+    val quality = qualityValueFor(qualityLabel)
+    for (stream in parsed.streams) {
+        callback(
+            newExtractorLink(
+                source = displayName,
+                name = displayName,
+                url = stream,
+                type = streamTypeOf(stream),
+            ) {
+                this.referer = "$origin/"
+                this.headers = streamHeaders
+                this.quality = quality
+            },
+        )
     }
 }
 
@@ -254,33 +296,21 @@ class AllCalidadVimeosExtractor : ExtractorApi() {
             }
         }
 
-        for ((label, subUrl) in parsed.subtitles) {
-            subtitleCallback(newSubtitleFile(label, subUrl))
-        }
-
         val origin = AllCalidadVimeosParser.originOf(finalUrl)
         val streamHeaders = mapOf(
             "Origin" to origin,
             "Referer" to "$origin/",
             "user-agent" to ALLCALIDAD_UA,
         )
-        val quality = qualityValueFor(qualityLabel)
-
-        for (stream in parsed.streams) {
-            val working = pickWorkingMirror(stream, streamHeaders)
-            callback(
-                newExtractorLink(
-                    source = displayName,
-                    name = displayName,
-                    url = working,
-                    type = ExtractorLinkType.M3U8,
-                ) {
-                    this.referer = "$origin/"
-                    this.headers = streamHeaders
-                    this.quality = quality
-                },
-            )
-        }
+        val workingStreams = parsed.streams.map { stream -> pickWorkingMirror(stream, streamHeaders) }
+        emitAllCalidadStreams(
+            parsed = AllCalidadVimeosParser.Parsed(workingStreams, parsed.subtitles),
+            pageUrl = finalUrl,
+            displayName = displayName,
+            qualityLabel = qualityLabel,
+            subtitleCallback = subtitleCallback,
+            callback = callback,
+        )
     }
 
     private suspend fun pickWorkingMirror(rawUrl: String, streamHeaders: Map<String, String>): String {
@@ -354,5 +384,67 @@ class AllCalidadVideoappExtractor : ExtractorApi() {
         }.onFailure { error ->
             if (error is CancellationException) throw error
         }
+    }
+}
+
+/**
+ * Reproductor genérico de AllCalidad: el tema anuncia otros hosts (`goodstream.one`, `otp`)
+ * además de Vimeos/Videoapp. Se desempaqueta el HTML igual que Vimeos y, si el host solo
+ * entrega un `<iframe>`, se delega al extractor de Vimeos.
+ */
+class AllCalidadGenericExtractor : ExtractorApi() {
+    override val name = "AllCalidad"
+    override val mainUrl = "https://allcalidad.re"
+    override val requiresReferer = true
+
+    override suspend fun getUrl(
+        url: String,
+        referer: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+    ) {
+        extract(url, referer, name, null, subtitleCallback, callback)
+    }
+
+    suspend fun extract(
+        url: String,
+        referer: String?,
+        displayName: String,
+        qualityLabel: String?,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+    ) {
+        val effReferer = referer ?: "${AllCalidadApi.BASE}/"
+        val headers = mapOf(
+            "user-agent" to ALLCALIDAD_UA,
+            "Referer" to effReferer,
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        val response = runCatching { app.get(url, headers = headers, timeout = 25L) }.getOrNull() ?: return
+        if (!response.isSuccessful) return
+
+        val parsed = AllCalidadVimeosParser.parse(response.text, response.url)
+        if (parsed.streams.isEmpty()) {
+            val inner = AllCalidadApi.parseEmbedUrlsFromHtml(response.text).firstOrNull { it.contains("vimeos.") }
+            if (inner != null) {
+                AllCalidadVimeosExtractor().extract(
+                    url = inner,
+                    referer = response.url,
+                    displayName = displayName,
+                    qualityLabel = qualityLabel,
+                    subtitleCallback = subtitleCallback,
+                    callback = callback,
+                )
+            }
+            return
+        }
+        emitAllCalidadStreams(
+            parsed = parsed,
+            pageUrl = response.url,
+            displayName = displayName,
+            qualityLabel = qualityLabel,
+            subtitleCallback = subtitleCallback,
+            callback = callback,
+        )
     }
 }
