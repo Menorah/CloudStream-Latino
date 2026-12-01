@@ -122,39 +122,47 @@ jobs:
           pathlib.Path('output/repo.json').write_text(json.dumps(repo, ensure_ascii=False))
           # El canal beta sirve sus propios iconos cuando el PNG aún no está en `main`
           # (caso de un complemento recién creado), para que la app nunca muestre un 404.
-          import urllib.request
+          import traceback, urllib.request
           icons_dir = pathlib.Path('output/icons')
           icons_dir.mkdir(parents=True, exist_ok=True)
           beta_icon_prefix = 'https://github.com/Menorah/Cloudy-Latino/releases/download/beta/icons/'
           main_icon_prefix = 'https://raw.githubusercontent.com/Menorah/Cloudy-Latino/main/assets/icons/'
+          print('prep: plugins=' + str(len(plugins)) + ' iconos_dir=' + str(icons_dir))
 
           def raw_exists(url: str) -> bool:
               try:
                   request = urllib.request.Request(url, method='HEAD')
                   with urllib.request.urlopen(request, timeout=20) as response:
                       return response.status == 200
-              except Exception:
+              except Exception as exc:
+                  print('prep: HEAD ' + url + ' -> ' + type(exc).__name__)
                   return False
 
           published_icons = []
-          for plugin in plugins:
-              icon = plugin.get('iconUrl') or ''
-              if not icon.startswith(main_icon_prefix):
-                  continue
-              if raw_exists(icon):
-                  continue
-              local = pathlib.Path(icon[len(main_icon_prefix):].replace('assets/icons/', 'assets/icons/'))
-              if local.is_file():
-                  target = icons_dir / local.name
-                  target.write_bytes(local.read_bytes())
-                  plugin['iconUrl'] = beta_icon_prefix + local.name
-                  published_icons.append(local.name)
-          pathlib.Path('output/plugins.json').write_text(json.dumps(plugins, ensure_ascii=False))
-          if published_icons:
-              print('iconos servidos desde la release beta:', published_icons)
-          for plugin in plugins:
-              if plugin.get('name') == 'AllCalidad':
-                  print('::notice::AllCalidad -> ' + json.dumps(plugin, ensure_ascii=False))
+          try:
+              for plugin in plugins:
+                  icon = plugin.get('iconUrl') or ''
+                  if not icon.startswith(main_icon_prefix):
+                      continue
+                  if raw_exists(icon):
+                      continue
+                  local = pathlib.Path('assets/icons') / icon[len(main_icon_prefix):]
+                  print('prep: icono local ' + str(local) + ' existe=' + str(local.is_file()))
+                  if local.is_file():
+                      target = icons_dir / local.name
+                      target.write_bytes(local.read_bytes())
+                      plugin['iconUrl'] = beta_icon_prefix + local.name
+                      published_icons.append(local.name)
+              pathlib.Path('output/plugins.json').write_text(json.dumps(plugins, ensure_ascii=False))
+              print('prep: iconos publicados=' + str(published_icons))
+              for plugin in plugins:
+                  if plugin.get('name') == 'AllCalidad':
+                      print('::notice::AllCalidad -> ' + json.dumps(plugin, ensure_ascii=False))
+          except Exception:
+              print('::error::Fallo preparando iconos del canal beta')
+              for line in traceback.format_exc().splitlines():
+                  print('::error::' + line.replace('%', '%25'))
+              raise
 
           names = {pathlib.Path(p['url']).name for p in plugins}
           expected = {
