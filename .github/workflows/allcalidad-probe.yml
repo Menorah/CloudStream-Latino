@@ -1,0 +1,20 @@
+name: Sondeo AllCalidad
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/**']
+    paths:
+      - scripts/allcalidad_probe.py
+      - .github/workflows/allcalidad-probe.yml
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar dependencias
+        run: python3 -m pip install --quiet beautifulsoup4
+      - name: Sondear allcalidad.re (catálogo, fichas, API, reproductores)
+        run: python3 scripts/allcalidad_probe.py
