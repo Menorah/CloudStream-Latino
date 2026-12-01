@@ -120,6 +120,42 @@ jobs:
           repo['description'] = 'Canal beta de las extensiones Cloudy-Latino'
           repo['pluginLists'] = ['https://github.com/Menorah/Cloudy-Latino/releases/download/beta/plugins.json']
           pathlib.Path('output/repo.json').write_text(json.dumps(repo, ensure_ascii=False))
+          # El canal beta sirve sus propios iconos cuando el PNG aún no está en `main`
+          # (caso de un complemento recién creado), para que la app nunca muestre un 404.
+          import urllib.request
+          icons_dir = pathlib.Path('output/icons')
+          icons_dir.mkdir(parents=True, exist_ok=True)
+          beta_icon_prefix = 'https://github.com/Menorah/Cloudy-Latino/releases/download/beta/icons/'
+          main_icon_prefix = 'https://raw.githubusercontent.com/Menorah/Cloudy-Latino/main/assets/icons/'
+
+          def raw_exists(url: str) -> bool:
+              try:
+                  request = urllib.request.Request(url, method='HEAD')
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      return response.status == 200
+              except Exception:
+                  return False
+
+          published_icons = []
+          for plugin in plugins:
+              icon = plugin.get('iconUrl') or ''
+              if not icon.startswith(main_icon_prefix):
+                  continue
+              if raw_exists(icon):
+                  continue
+              local = pathlib.Path(icon[len(main_icon_prefix):].replace('assets/icons/', 'assets/icons/'))
+              if local.is_file():
+                  target = icons_dir / local.name
+                  target.write_bytes(local.read_bytes())
+                  plugin['iconUrl'] = beta_icon_prefix + local.name
+                  published_icons.append(local.name)
+          pathlib.Path('output/plugins.json').write_text(json.dumps(plugins, ensure_ascii=False))
+          if published_icons:
+              print('iconos servidos desde la release beta:', published_icons)
+          for plugin in plugins:
+              if plugin.get('name') == 'AllCalidad':
+                  print('::notice::AllCalidad -> ' + json.dumps(plugin, ensure_ascii=False))
+
           names = {pathlib.Path(p['url']).name for p in plugins}
           expected = {
               'AnimeOnlineNinja.cs3', 'VerAni.cs3', 'Latanime.cs3', 'Repelis24CZ.cs3', 'CinecalidadAM.cs3',
@@ -139,6 +175,9 @@ jobs:
               if icon.startswith(prefix):
                   asset = pathlib.Path(icon[len(prefix):])
                   assert asset.is_file() and asset.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), (p, asset)
+              elif icon.startswith(beta_icon_prefix):
+                  asset = icons_dir / icon[len(beta_icon_prefix):]
+                  assert asset.is_file() and asset.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), (p, asset)
           print('beta:', sorted(names))
           PY
       - name: Publicar en la release beta
@@ -147,7 +186,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create beta --title "Extensiones Cloudy-Latino beta" --notes "Canal beta de las extensiones Cloudy-Latino." --prerelease || true
-          gh release upload beta output/* --clobber
+          gh release upload beta output/plugins.json output/repo.json output/repo-icon.png --clobber
+          gh release upload beta output/*.cs3 --clobber
+          if compgen -G "output/icons/*.png" > /dev/null; then
+            gh release upload beta output/icons/*.png --clobber
+          fi
           for old in VerAniV2.cs3 Repelis24CZBis.cs3 RePelis24ShopBis.cs3 RePelisHDBis.cs3 CinecalidadAMBis.cs3 CinecalidadMYBis.cs3; do
             gh release delete-asset beta "$old" -y || true
           done
