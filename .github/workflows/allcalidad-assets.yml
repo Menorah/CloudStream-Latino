@@ -19,42 +19,53 @@ jobs:
         run: |
           set -uo pipefail
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          mkdir -p AllCalidad/probe
           rm -rf /tmp/site /tmp/site.zip
+          ok=""
           for url in \
             "https://tmpfiles.org/dl/wxA4ulwvVXdx/allcalidad.re.zip" \
             "https://tmpfiles.org/wxA4ulwvVXdx/allcalidad.re.zip" \
-            "https://tmpfiles.org/download/wxA4ulwvVXdx/allcalidad.re.zip"; do
+            "https://tmpfiles.org/download/wxA4ulwvVXdx/allcalidad.re.zip" \
+            "https://tmpfiles.org/dl/wxA4ulwvVXdx/allcalidad.re.zip?download=1"; do
             echo "== probando $url"
-            if curl -fL --retry 2 --max-time 240 -A "$UA" -e "https://tmpfiles.org/" -o /tmp/site.zip "$url"; then
-              echo "descargado desde $url"
-              break
+            rm -f /tmp/candidate.bin
+            if curl -fL --retry 2 --max-time 300 -A "$UA" -e "https://tmpfiles.org/" -o /tmp/candidate.bin "$url"; then
+              size=$(stat -c%s /tmp/candidate.bin)
+              magic=$(head -c 4 /tmp/candidate.bin | xxd -p)
+              echo "  tamaño=$size magic=$magic"
+              if [ "$magic" = "504b0304" ] || [ "$magic" = "504b0506" ]; then
+                cp /tmp/candidate.bin /tmp/site.zip
+                ok="$url"
+                break
+              fi
+              head -c 4000 /tmp/candidate.bin > "AllCalidad/probe/response-$(echo "$url" | md5sum | cut -c1-8).bin"
             fi
           done
-          if [ ! -s /tmp/site.zip ]; then
-            echo "::error::No se pudo descargar el ZIP de tmpfiles.org"
-            curl -sSL -A "$UA" -e "https://tmpfiles.org/" "https://tmpfiles.org/wxA4ulwvVXdx/allcalidad.re.zip" | head -c 600
+          if [ -z "$ok" ]; then
+            echo "::error::tmpfiles.org no entregó un ZIP válido; revisar AllCalidad/probe/response-*.bin"
+            for f in AllCalidad/probe/response-*.bin; do
+              [ -f "$f" ] || continue
+              snippet=$(python3 -c "import sys,re;d=open(sys.argv[1],'rb').read()[:600];print(re.sub(r'\\s+',' ',d.decode('utf-8','replace')))" "$f" | sed -e 's/%/%25/g')
+              echo "::warning::$f -> $snippet"
+              echo "--- $f"; head -c 1200 "$f"; echo
+            done
+            curl -sS -D - -o /dev/null -A "$UA" -e "https://tmpfiles.org/" "https://tmpfiles.org/wxA4ulwvVXdx/allcalidad.re.zip" | head -20 || true
             exit 1
           fi
+          echo "::notice::ZIP descargado desde $ok"
           ls -la /tmp/site.zip
-          file /tmp/site.zip || true
-          head -c 200 /tmp/site.zip | xxd | head -3 || true
-          python3 - <<'PY'
+          python3 - <<'PYZIP'
           import pathlib, zipfile
           archive = pathlib.Path('/tmp/site.zip')
           target = pathlib.Path('/tmp/site')
           target.mkdir(parents=True, exist_ok=True)
-          try:
-              with zipfile.ZipFile(archive) as zf:
-                  names = zf.namelist()
-                  print(f'::notice::ZIP con {len(names)} entradas')
-                  zf.extractall(target)
-                  for name in names[:40]:
-                      print('  entrada:', name)
-          except zipfile.BadZipFile:
-              print('::error::El archivo no es un ZIP válido')
-              print(archive.read_bytes()[:300])
-              raise SystemExit(1)
-          PY
+          with zipfile.ZipFile(archive) as zf:
+              names = zf.namelist()
+              print(f'::notice::ZIP con {len(names)} entradas')
+              zf.extractall(target)
+              for name in names[:60]:
+                  print('  entrada:', name)
+          PYZIP
       - name: Filtrar texto y publicar
         shell: bash
         run: |
