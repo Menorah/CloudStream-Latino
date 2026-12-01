@@ -72,7 +72,7 @@ object PlaybackProbe {
                     val seriesUrl = "https://allcalidad.re/series/palacio-2026/"
                     val seriesLoad = provider.load(seriesUrl) as? TvSeriesLoadResponse ?: error("series load failed")
                     check(seriesLoad.episodes.isNotEmpty()) { "series episodes empty" }
-                    check(seriesLoad.seasonNames.isNotEmpty()) { "series seasons empty" }
+                    check(!seriesLoad.seasonNames.isNullOrEmpty()) { "series seasons empty" }
 
                     val animeUrl = "https://allcalidad.re/animes/arcane-2021/"
                     val animeLoad = provider.load(animeUrl) as? TvSeriesLoadResponse ?: error("anime load failed")
