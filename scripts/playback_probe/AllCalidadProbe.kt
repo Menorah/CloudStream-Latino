@@ -1,0 +1,189 @@
+package com.menorah.allcalidad
+
+import android.content.Context
+import android.graphics.SurfaceTexture
+import android.util.Log
+import android.view.Surface
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.MovieLoadResponse
+import com.lagradost.cloudstream3.TvSeriesLoadResponse
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
+import android.os.SystemClock
+
+// Added to a temporary build only; never part of the published plugin.
+object PlaybackProbe {
+    fun start(context: Context) {
+        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+            try {
+                delay(4000)
+                withTimeout(900_000) {
+                    val provider = AllCalidadProvider()
+
+                    val started = SystemClock.elapsedRealtime()
+                    val sections = withContext(Dispatchers.IO) {
+                        coroutineScope {
+                            provider.mainPage.map { section ->
+                                async {
+                                    runCatching {
+                                        val page = provider.getMainPage(
+                                            1,
+                                            MainPageRequest(section.name, section.data, section.horizontalImages),
+                                        )
+                                        section.name to page.items.flatMap { it.list }.size
+                                    }.getOrElse { section.name to 0 }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                    val elapsed = SystemClock.elapsedRealtime() - started
+                    val emptySections = sections.filter { it.second == 0 }.map { it.first }
+                    Log.i("CSPlaybackProbe", "home sections=${sections.size} empty=$emptySections elapsedMs=$elapsed")
+                    check(emptySections.isEmpty()) { "empty home sections: $emptySections" }
+                    check(elapsed < 90_000) { "home too slow: $elapsed ms" }
+
+                    val quick = provider.quickSearch("odisea")
+                    check(!quick.isNullOrEmpty()) { "quick search returned nothing" }
+                    val search = provider.search("odisea", 1)
+                    check(search != null && search.items.isNotEmpty()) { "paged search returned nothing" }
+
+                    val movieUrl = "https://allcalidad.re/peliculas/la-odisea-2026/"
+                    val movieLoad = provider.load(movieUrl) as? MovieLoadResponse ?: error("movie load failed")
+                    check(!movieLoad.posterUrl.isNullOrBlank()) { "missing movie poster" }
+                    check(movieLoad.plot?.isNotBlank() == true) { "missing movie overview" }
+                    check(movieLoad.year != null) { "missing movie year" }
+
+                    val seriesUrl = "https://allcalidad.re/series/palacio-2026/"
+                    val seriesLoad = provider.load(seriesUrl) as? TvSeriesLoadResponse ?: error("series load failed")
+                    check(seriesLoad.episodes.isNotEmpty()) { "series episodes empty" }
+                    check(seriesLoad.seasonNames.isNotEmpty()) { "series seasons empty" }
+
+                    val animeUrl = "https://allcalidad.re/animes/arcane-2021/"
+                    val animeLoad = provider.load(animeUrl) as? TvSeriesLoadResponse ?: error("anime load failed")
+                    check(animeLoad.episodes.isNotEmpty()) { "anime episodes empty" }
+
+                    val genreSection = sections.first { it.first == "Terror" }
+                    check(genreSection.second > 0) { "genre section empty" }
+                    val yearSection = sections.first { it.first == "Estrenos 2026" }
+                    check(yearSection.second > 0) { "year section empty" }
+
+                    val movieLinks = collectLinks(provider, movieLoad.dataUrl)
+                    Log.i("CSPlaybackProbe", "movie links=${movieLinks.map { "${it.name}|${it.quality}" }}")
+                    check(movieLinks.any { it.name.contains("Vimeos", true) }) { "no Vimeos link for movie" }
+                    check(movieLinks.any { it.name.contains("Videoapp", true) }) { "no Videoapp link for movie" }
+
+                    val errors = mutableListOf<String>()
+                    val targets = mutableListOf(
+                        "movie La Odisea" to movieLoad.dataUrl,
+                        "series Palacio S01E01" to seriesLoad.episodes.first().data,
+                        "anime Arcane S01E01" to animeLoad.episodes.first().data,
+                    )
+                    for ((label, data) in targets) {
+                        try {
+                            testPlayback(context, provider, label, data)
+                        } catch (e: TimeoutCancellationException) {
+                            errors.add("$label: timeout")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            errors.add("$label: ${t.message}")
+                        }
+                    }
+                    check(errors.isEmpty()) { "playback failures: $errors" }
+                }
+                Log.i("CSPlaybackProbe", "PASS all")
+            } catch (t: Throwable) {
+                Log.e("CSPlaybackProbe", "FAIL ${t.javaClass.simpleName}: ${t.message}", t)
+            }
+        }
+    }
+
+    private suspend fun collectLinks(
+        provider: AllCalidadProvider,
+        data: String,
+    ): List<ExtractorLink> {
+        val links = java.util.Collections.synchronizedList(mutableListOf<ExtractorLink>())
+        withContext(Dispatchers.IO) {
+            provider.loadLinks(data, false, {}, { links.add(it) })
+        }
+        return synchronized(links) { links.toList() }
+    }
+
+    private suspend fun testPlayback(
+        context: Context,
+        provider: AllCalidadProvider,
+        label: String,
+        data: String,
+    ) {
+        val found = collectLinks(provider, data)
+        Log.i("CSPlaybackProbe", "$label extracted=${found.size} labels=${found.map { it.name }}")
+        check(found.isNotEmpty()) { "$label produced no links" }
+        val errors = mutableListOf<String>()
+        for (link in found.take(4)) {
+            try {
+                play(context, link)
+                Log.i("CSPlaybackProbe", "PASS $label (${link.name}) frame and playback")
+                return
+            } catch (e: TimeoutCancellationException) {
+                errors.add("${link.name}: playback timeout")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                errors.add(
+                    "${link.name}: " + generateSequence(t) { it.cause }.take(5).joinToString(" -> ") {
+                        "${it.javaClass.simpleName}: ${it.message?.take(140)}"
+                    },
+                )
+            }
+        }
+        error("$label no playable link: $errors")
+    }
+
+    private suspend fun play(context: Context, link: ExtractorLink) = withTimeout(40_000) {
+        val texture = SurfaceTexture(0)
+        val surface = Surface(texture)
+        val headers = link.headers.toMutableMap()
+        if (link.referer.isNotBlank() && headers.keys.none { it.equals("Referer", true) }) {
+            headers["Referer"] = link.referer
+        }
+        val factory = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
+        val item = MediaItem.Builder().setUri(link.url).apply {
+            if (link.type == ExtractorLinkType.M3U8) setMimeType(MimeTypes.APPLICATION_M3U8)
+        }.build()
+        val media = DefaultMediaSourceFactory(factory).createMediaSource(item)
+        val player = ExoPlayer.Builder(context).build()
+        try {
+            player.setVideoSurface(surface)
+            player.setMediaSource(media)
+            player.prepare()
+            player.playWhenReady = true
+            while (true) {
+                player.playerError?.let { throw it }
+                if ((player.videoDecoderCounters?.renderedOutputBufferCount ?: 0) > 0 && player.currentPosition > 1000) break
+                delay(250)
+            }
+            check(player.videoSize.width > 0 && player.videoSize.height > 0) { "no decoded video" }
+            Log.i("CSPlaybackProbe", "decoded ${player.videoSize.width}x${player.videoSize.height} url=${link.url.substringBefore('?')}")
+        } finally {
+            player.release()
+            surface.release()
+            texture.release()
+        }
+    }
+}

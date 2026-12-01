@@ -21,15 +21,16 @@ jobs:
       - name: Sondear allcalidad.re (catálogo, fichas, API, reproductores)
         shell: bash
         run: |
-          python3 scripts/allcalidad_probe.py > allcalidad-probe-output.txt 2>&1 || true
-          grep -o '::notice::.*' allcalidad-probe-output.txt | sed 's/::notice:://' | head -80 || true
-          wc -c allcalidad-probe-output.txt
+          mkdir -p AllCalidad/probe
+          python3 scripts/allcalidad_probe.py > AllCalidad/probe/output.txt 2>&1 || true
+          grep -o '::notice::.*' AllCalidad/probe/output.txt | sed 's/::notice:://' | head -80 || true
+          wc -c AllCalidad/probe/output.txt
       - name: Publicar salida en la rama
         shell: bash
         run: |
           git config user.name "Cloudy Probe"
           git config user.email "probe@users.noreply.github.com"
-          git add allcalidad-probe-output.txt allcalidad-fixtures.json
+          git add AllCalidad/probe/output.txt AllCalidad/probe/fixtures.json
           git commit -m "AllCalidad probe output" || exit 0
           git pull --rebase origin "$GITHUB_REF_NAME" || true
           git push origin "HEAD:$GITHUB_REF_NAME"

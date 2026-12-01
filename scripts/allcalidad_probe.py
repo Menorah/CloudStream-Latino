@@ -362,7 +362,7 @@ FIXTURES = {
 }
 
 
-def dump_fixtures(path: str = "allcalidad-fixtures.json") -> None:
+def dump_fixtures(path: str = "AllCalidad/probe/fixtures.json") -> None:
     """Guarda respuestas reales para usarlas como fixtures de las pruebas unitarias."""
     collected: dict[str, object] = {}
     for name, url in FIXTURES.items():

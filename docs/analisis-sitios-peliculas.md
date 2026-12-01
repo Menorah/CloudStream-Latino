@@ -5,7 +5,7 @@ Actualizado: 25 de noviembre de 2026. Este documento combina el diagnóstico rep
 Los resultados dependen de la red y de la fecha. No se enviaron formularios, no se
 crearon cuentas, no se resolvieron CAPTCHAs y no se solicitaron cookies ni tokens al usuario.
 
-## Estado de los 14 complementos
+## Estado de los 15 complementos
 
 | Complemento | Estado | Evidencia |
 | --- | --- | --- |
@@ -25,6 +25,7 @@ crearon cuentas, no se resolvieron CAPTCHAs y no se solicitaron cookies ni token
 | 123pelispop.pro | **Sin complemento viable** | La ficha no expone ninguna fuente de vídeo (`data-url="#"`); solo registro y publicidad. |
 | pelisjuanita.com (`PelisJuanita`) | **Verificado y actualizado (v3)** | Portada (27 secciones), paginación, búsqueda y fichas públicas vía `/tv/app/buscar.php` + verificación interactiva del usuario en `Ajustes (⚙) -> PelisJuanita` (WebView sobre `inicio.php` sin automatizar CAPTCHA); v3 incorpora descifrado completo de **Byse** (ECDSA P-256 `challenge`/`attest` + PoW determinista `captcha/verify` + claves `version`-indexadas AES-256-GCM en `n1mwq.org`/espejos), actualización de claves AES-CBC de `vsembed.com` con respaldo automático `tiktok` cuando `hls` caduca, extractor propio `MixDrop` (`mixdrop.top`/`mxdrop.click` con `Referer` y `User-Agent`), respaldo de `backgroundPosterUrl` a `posterUrl` cuando `img_fondo` está vacío (p. ej. `the-skin-crawler-murders`), y soporte del HTML unificado de búsqueda (`.seriesTag`/`.fecha`, normalización `&`/`'` y `/series/page/N/search?s=`). |
 | pelisenhd.org | **Sin complemento viable (abortado)** | Solo enlaces DDL `.rar`/`.zip` tras temporizador en `financialtrust.info` y Cloudflare Turnstile en `hdpastes.com`, sin vídeo embebido directo. |
+| AllCalidad.re | **Creado desde cero (v1)** | Complemento nuevo sobre la API JSON del tema (`/api/rest/`): 9.356 películas, 1.193 series y 992 animes, búsqueda, 25 géneros, 76 años, fichas, temporadas completas y reproducción HLS de `vimeos.net`/`videoapp.zip`; 13 pruebas contra respuestas reales del sitio + 3 pruebas en vivo. |
 | Cinecalidad.org | **Verificado con Media3** | API JSON pública (`/wp-api/v1/`): películas, series, animes, novelas y WWE; película, película subtitulada, episodio de serie (10 temporadas / 232 episodios en `csi-miami-2002`) y anime reproducidos con CloudStream + Media3 (`Vimeos` y `Voe`). |
 
 ## Familia trampa: pelissmart, pelisplus.fit, pelisplus-to, cuevana3me, 123pelispop
@@ -179,6 +180,73 @@ Sitio con HTML renderizado en servidor (`https://cuevana3v.pro/`) e imágenes al
 - Reproducción multi-idioma (`Latino`, `Castellano`, `Subtitulado`, `Multilenguaje`) resolviendo `#player ul.tabs-video > li.tab-video-item` y `tungtungsahur.cuevana3v.pro` (`?token=` XOR+Base64 con tabla dinámica de respaldo y `?v=` Base64 directo):
   - Extractores propios (`CuevanaVidHideExtractor`) para **Hyper** (`lkhjerbhye3wikhoduh5xiczuvd.lol`) y **Nebula** (`vibuxer.com`), priorizando las pistas `hls2` MPEG-TS estándar (`0x47`) frente a `hls3` (`HTTP 403`) y `hls4` (que antepone cabecera PNG de 70 bytes en cada segmento `.ts`), más delegación a extractores nativos de CloudStream (`FileMoon`, `Dood`, etc.).
 - Verificación real en CloudStream pre-release + Coil 3.3.0 + Media3 ExoPlayer (frames decodificados): episodios recientes (`a-la-deriva-2` 1x10 en Castellano), serie multi-temporada (`dexter-resurreccion` 2x4 en Latino) y películas (`los-juegos-del-hambre-amanecer-en-la-cosecha` vía Hyper y Nebula, `matrix-resurrections` vía Hyper).
+
+## AllCalidad.re (v1) — creado desde cero
+
+Sitio `https://allcalidad.re/home/` (tema propio sobre WordPress + API REST en `/api/rest/`).
+El HTML de portada, listados, `/genero/...`, `/fecha-de-estreno/...` y `/buscar/` es solo un
+*shell* sin tarjetas: **todo el catálogo se construye desde la API JSON**. La configuración
+del tema viaja dentro de `window.siteConfig` en el HTML de `/home/` (`apiUrl`, `fastApi`,
+`imageUrl`, `datas.genres|quality|lang|years`, `player.servers`, `permalink_types`).
+
+| Endpoint | Parámetros | Respuesta |
+| --- | --- | --- |
+| `GET /api/rest/listing` | `post_type` (obligatorio, admite `movies,tvshows,animes`), `page`, `posts_per_page`, `years` | `data.posts[]` + `data.pagination{current_page,last_page,total,next_page_url}` |
+| `GET /api/rest/search` | `query`, `post_type`, `page`, `posts_per_page` (+ `genres` sí filtra) | mismo esquema que `listing` |
+| `GET /api/rest/single` | `post_name` (slug), `post_type` (**obligatorio**) | `data` con `_id, title, overview, slug, images{poster,backdrop,logo}, trailer, rating, genres[], quality[], years[], release_date, runtime, tagline` |
+| `GET /api/rest/episodes` | `post_id` | lista completa de episodios (`season_number`, `episode_number`, `runtime`, `still_path`, `vote_average`); ignora `season` y no pagina |
+| `GET /api/rest/tops` | `range`, `limit`, `post_type` | lista plana de tarjetas |
+| `GET /api/rest/sliders` | `type`, `posts_per_page` | tarjetas del carrusel de portada |
+| `GET /api/rest/player` | `post_id`, `_any=1` (**obligatorio**) | `data.embeds[]{lang,quality,url}` + `data.downloads[]` |
+
+Detalles del sitio que condicionaron el diseño:
+
+- Los filtros `genre=`, `year=`, `lang=` y `quality=` **se ignoran** en `listing`; solo
+  `years=<id>` y `genres=<id>` funcionan, y `search?genres=` filtra de verdad cuando hay `query`.
+- Los IDs de `years` son arbitrarios (`78389`=2026, `62146`=2025, `1241`=2024…), por eso se
+  leen de `siteConfig` y se combinan con una lista por defecto.
+- `/similares`, `/api/rest/genres` y `/api/rest/terms` no existen: los géneros salen de
+  `siteConfig.datas.genres` y las recomendaciones se omiten para no inventar contenido.
+- `episodes` devuelve la serie completa en una sola respuesta (Chicago P.D.: 264 episodios,
+  13 temporadas); `?page=2` repite lo mismo ⇒ no se pagina ni se pide por temporada.
+- Cada post expone `data.rating` y `runtime` como **cadenas** (`"7.9"`, `"172.0"`), el título
+  trae el año entre paréntesis (`"La Odisea (2026)"`) y `trailer` es la clave de YouTube.
+
+Reproductores (los dos únicos que publica la API en `embeds[]`):
+
+- `vimeos.net/embed-<id>.html`: HTML con `eval(function(p,a,c,k,e,d){…})` (Dean Edwards).
+  Se desempaqueta con un unpacker propio de radix 2..62 y se extrae el master HLS
+  (`p5.vimeos.zip/.../master.m3u8` con `e,fr,i,r,s,sp,srv,t,v`) más las pistas `tracks[]`
+  (`English`, `Spanish`); se descartan `empty.srt` y `Upload captions`. El playlist exige
+  `Referer`/`Origin` del host de origen y los espejos `srv=` (`p9.vimeos.zip`, `s1.vimeos.net`)
+  se validan buscando `#EXTM3U` antes de entregar el enlace.
+- `videoapp.zip/e/movie/<tmdb>` y `/e/tv/<show>/<temp>/<ep>`: la página devuelve un `<iframe>`
+  hacia `vimeos.net` con un token `cf=<JWT>` que **solo es válido dentro del iframe** (fuera de
+  él el player responde vacío); se elimina ese parámetro y se resuelve con el extractor Vimeos.
+- `player.servers` del tema también anuncia `1fichier`, `mega`, `mediafire` (requiere contraseña
+  `cc`): son descargas DDL, no se registran como enlaces reproducibles.
+
+Implementación (módulo `AllCalidad/`):
+
+- `AllCalidadApi.kt`: modelos (`AllCalidadTax/Card/Page/Detail/Episode/Embed`), construcción y
+  validación estricta de URLs (`https`, host `allcalidad.re`, sin `userInfo`), parsers con
+  Jackson y normalización de imágenes (`/thumbs/` → `/wp-content/uploads/thumbs/`, rutas TMDB
+  → `image.tmdb.org`).
+- `AllCalidadProvider.kt`: portada con `slider:movies`, novedades, listados de películas,
+  series y animes, `tops:*`, 19 géneros y 3 años; búsqueda paginada y búsqueda rápida; fichas
+  con sinopsis, año, duración, puntuación, géneros, tráiler y póster/título/fondo; series con
+  `seasonNames` y episodios (`Episode N`), promoción a `Anime`/`AnimeMovie` cuando aplica y
+  resolución de enlaces por embed con deduplicación (`url|name|quality`) y `referer` del sitio.
+- `AllCalidadExtractors.kt`: `AllCalidadPacker` (unpacker), `AllCalidadVimeosParser`,
+  `AllCalidadVimeosExtractor`, `AllCalidadVideoappParser` y `AllCalidadVideoappExtractor`,
+  más `qualityValueFor` (240/360/480/720/1080/2160 a partir del `quality` del embed).
+- Pruebas: `AllCalidadApiTest` (13 pruebas contra fixtures reales del sitio en
+  `src/test/resources/`) y `AllCalidadExtractorsTest` (unpacker, `sources`/`tracks`, playlists
+  relativas, `cf`, espejos, calidades e iframes); `AllCalidadLiveTest` corre contra el sitio
+  real cuando `ALLCALIDAD_LIVE=true` (canal beta) y comprueba listados, búsqueda, fichas,
+  episodios, taxonomías y que el master de Vimeos responda `#EXTM3U`.
+- Diagnóstico reproducible: `scripts/allcalidad_probe.py` + workflow `Sondeo AllCalidad`
+  (volcado en `AllCalidad/probe/`).
 
 ## Prácticas fijadas
 
