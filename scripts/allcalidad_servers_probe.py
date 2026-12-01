@@ -69,16 +69,39 @@ def player_embeds(post: int) -> tuple[list[dict], dict]:
         except json.JSONDecodeError:
             print(f"player {url} -> HTTP {status} sin JSON")
             continue
-        data = payload.get("data") or {}
-        embeds = data.get("embeds") or []
+        data = payload.get("data")
         key = query or "(sin extra)"
-        raw[key] = {
-            "status": status,
-            "count": len(embeds),
-            "hosts": [urlsplit(e.get("url", "")).hostname for e in embeds],
-        }
-        if query == "_any=1":
-            out = embeds
+        if isinstance(data, dict):
+            embeds = data.get("embeds") or []
+            raw[key] = {
+                "status": status,
+                "shape": "dict",
+                "keys": sorted(data.keys()),
+                "count": len(embeds),
+                "hosts": [urlsplit(e.get("url", "")).hostname for e in embeds],
+                "sample": embeds[:4],
+            }
+            if query in ("_any=1", ""):
+                out = embeds
+        elif isinstance(data, list):
+            hosts = []
+            for item in data:
+                if isinstance(item, dict):
+                    embeds = item.get("embeds") or []
+                    hosts.extend(urlsplit(e.get("url", "")).hostname for e in embeds if isinstance(e, dict))
+                    if not embeds and item.get("url"):
+                        hosts.append(urlsplit(item["url"]).hostname)
+                elif isinstance(item, str):
+                    hosts.append(urlsplit(item).hostname or item[:40])
+            raw[key] = {
+                "status": status,
+                "shape": "list",
+                "count": len(data),
+                "hosts": hosts,
+                "sample": json.dumps(data[:3], ensure_ascii=False)[:400],
+            }
+        else:
+            raw[key] = {"status": status, "shape": type(data).__name__, "sample": json.dumps(payload, ensure_ascii=False)[:300]}
     return out, raw
 
 
