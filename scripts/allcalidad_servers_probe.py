@@ -90,6 +90,9 @@ def player_embeds(post: int) -> tuple[list[dict], dict]:
             if query in ("_any=1", ""):
                 out = embeds
         elif isinstance(data, list):
+            flat = [i for i in data if isinstance(i, dict) and i.get("url")]
+            if query in ("_any=1", "") and flat and not out:
+                out = flat
             hosts = []
             for item in data:
                 if isinstance(item, dict):
@@ -158,6 +161,28 @@ def main() -> int:
         print("servidores en el HTML:", page_servers(page))
         for embed in embeds:
             print("  embed:", json.dumps(embed_status(embed), ensure_ascii=False)[:600])
+    print("\n===== voe en el catálogo reciente")
+    try:
+        status, body = fetch(f"{API}/listing?page=1&post_type=movies&posts_per_page=12")
+        listing = json.loads(body).get("data") or {}
+        posts = listing.get("posts") if isinstance(listing, dict) else listing
+        voe_urls: list[str] = []
+        for post in (posts or [])[:12]:
+            pid = post.get("_id") or post.get("id")
+            if not pid:
+                continue
+            for embed in player_embeds(int(pid))[0]:
+                if "voe." in embed.get("url", ""):
+                    voe_urls.append(embed["url"])
+        print("voe encontrados:", len(voe_urls))
+        for url in voe_urls[:6]:
+            try:
+                code, page = fetch(url)
+                print(f"  {url}: http={code} bytes={len(page)} json_script={'application/json' in page}")
+            except Exception as error:  # noqa: BLE001
+                print(f"  {url}: error={error}")
+    except Exception as error:  # noqa: BLE001
+        print("escaneo fallido:", error)
     print("\n===== salud de voe.sx")
     for probe_url in ("https://voe.sx/", "https://voe.sx/e/h9kazyyrnncp"):
         try:
