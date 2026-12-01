@@ -163,15 +163,19 @@ class AllCalidadProvider : MainAPI() {
         }
     }
 
-    private fun AllCalidadEpisode.toEpisode(posterFallback: String?): Episode = newEpisode(url = dataUrl, fix = false) {
-        this.name = "Episodio ${this@toEpisode.number}"
-        this.season = this@toEpisode.season
-        this.episode = this@toEpisode.number
-        this.posterUrl = this@toEpisode.poster ?: posterFallback
-        this.description = this@toEpisode.overview
-        this.runTime = this@toEpisode.durationMinutes
-        this.score = this@toEpisode.rating?.let { Score.from10(it) }
-    }
+    private fun AllCalidadEpisode.toEpisode(posterFallback: String?): Episode = newEpisode(
+        url = dataUrl,
+        initializer = {
+            name = "Episodio ${this@toEpisode.number}"
+            season = this@toEpisode.season
+            episode = this@toEpisode.number
+            posterUrl = this@toEpisode.poster ?: posterFallback
+            description = this@toEpisode.overview
+            runTime = this@toEpisode.durationMinutes
+            score = this@toEpisode.rating?.let { Score.from10(it) }
+        },
+        fix = false,
+    )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val data = request.data.trim()
