@@ -54,6 +54,7 @@ for i in $(seq 1 175); do
   if echo "$log" | grep -q 'FAIL '; then
     echo "$log"
     echo "$log" | grep -E 'home sections=|diag |movie links=|extracted=|decoded=|PASS .* frame' | sed -e 's/%/%25/g' -e 's/^/::notice::/'
+    echo "$log" | grep -E 'E CSPlaybackProbe' | tail -20 | sed -e 's/%/%25/g' -e 's/^/::notice::/'
     fail "$(echo "$log" | grep 'FAIL ' | tail -1 | sed 's/%/%25/g')"
   fi
 done

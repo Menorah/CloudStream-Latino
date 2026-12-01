@@ -110,8 +110,18 @@ object PlaybackProbe {
                             )
                         }
                         val embedText = embedResponse.getOrNull()?.text.orEmpty()
-                        val unpacked = AllCalidadPacker.unpackAll(embedText)
-                        val parsedStreams = AllCalidadVimeosParser.parse(embedText, vimeosUrl)
+                        val unpacked = try {
+                            AllCalidadPacker.unpackAll(embedText)
+                        } catch (t: Throwable) {
+                            logThrowable("packer", t)
+                            emptyList()
+                        }
+                        val parsedStreams = try {
+                            AllCalidadVimeosParser.parse(embedText, vimeosUrl)
+                        } catch (t: Throwable) {
+                            logThrowable("parser", t)
+                            AllCalidadVimeosParser.Parsed(emptyList(), emptyList())
+                        }
                         Log.i(
                             "CSPlaybackProbe",
                             "diag vimeos status=${embedResponse.getOrNull()?.code} bytes=${embedText.length} " +
@@ -150,6 +160,22 @@ object PlaybackProbe {
                 Log.e("CSPlaybackProbe", "FAIL ${t.javaClass.simpleName}: ${t.message}", t)
             }
         }
+    }
+
+
+    private fun logThrowable(prefix: String, t: Throwable) {
+        var current: Throwable? = t
+        var depth = 0
+        while (current != null && depth < 6) {
+            Log.e("CSPlaybackProbe", "$prefix depth=$depth ${current.javaClass.name}: ${current.message}")
+            current = current.cause
+            depth++
+        }
+        if (t is ExceptionInInitializerError) {
+            Log.e("CSPlaybackProbe", "$prefix initializer=${t.exception?.javaClass?.name}: ${t.exception?.message}")
+            t.exception?.stackTrace?.take(8)?.forEach { Log.e("CSPlaybackProbe", "$prefix at $it") }
+        }
+        Log.e("CSPlaybackProbe", "$prefix stack=${Log.getStackTraceString(t).take(1200).replace('\n', ' | ')}")
     }
 
     private suspend fun collectLinks(
