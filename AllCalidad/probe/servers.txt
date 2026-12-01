@@ -28,3 +28,7 @@ id: 6789
 player por variante: {"_any=1": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}, "(sin extra)": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}, "&all=1": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}, "&_all=1": {"status": 200, "shape": "NoneType", "sample": "{\"error\": true, \"message\": \"Wrong post type\"}"}}
 embeds: []
 servidores en el HTML: ['(sin bloque de servidores en el HTML)']
+
+===== salud de voe.sx
+  https://voe.sx/: http=200 bytes=68520 title=["VOE | Content Delivery Network (CDN) & Video Cloud"]
+  https://voe.sx/e/h9kazyyrnncp: http=0 bytes=36 title=[]
