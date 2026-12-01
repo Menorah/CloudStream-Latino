@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Sonda de servidores de AllCalidad: compara la API `player` con el HTML de la ficha.
+
+Uso:
+    python3 scripts/allcalidad_servers_probe.py [slug ...]
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import urllib.request
+from urllib.parse import urlsplit
+
+ROOT = "https://allcalidad.re"
+API = ROOT + "/api/rest"
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+TARGETS = [
+    ("movies", "el-corazon-de-la-bestia-2026"),
+    ("movies", "la-odisea-2026"),
+    ("movies", "spider-man-un-nuevo-dia-2026"),
+    ("tvshows", "palacio-2026"),
+    ("animes", "arcane-2021"),
+]
+
+
+def fetch(url: str, timeout: int = 45, referer: str = ROOT + "/") -> tuple[int, str]:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": UA,
+            "Referer": referer,
+            "Accept": "application/json, text/html, */*",
+            "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read().decode("utf-8", "replace")
+    except Exception as exc:  # noqa: BLE001 - la sonda informa el error tal cual
+        return 0, f"{type(exc).__name__}: {exc}"
+
+
+def post_id(post_type: str, slug: str) -> int | None:
+    status, body = fetch(f"{API}/single?post_name={slug}&post_type={post_type}")
+    if status != 200:
+        print(f"single {slug} -> HTTP {status}")
+        return None
+    try:
+        data = json.loads(body).get("data") or {}
+    except json.JSONDecodeError:
+        return None
+    return data.get("_id")
+
+
+def player_embeds(post: int) -> tuple[list[dict], dict]:
+    out: list[dict] = []
+    raw: dict = {}
+    for query in (f"_any=1", "", "&all=1", "&_all=1"):
+        url = f"{API}/player?post_id={post}{query}" if query else f"{API}/player?post_id={post}"
+        status, body = fetch(url)
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            print(f"player {url} -> HTTP {status} sin JSON")
+            continue
+        data = payload.get("data") or {}
+        embeds = data.get("embeds") or []
+        key = query or "(sin extra)"
+        raw[key] = {
+            "status": status,
+            "count": len(embeds),
+            "hosts": [urlsplit(e.get("url", "")).hostname for e in embeds],
+        }
+        if query == "_any=1":
+            out = embeds
+    return out, raw
+
+
+def page_servers(url: str) -> list[str]:
+    status, html = fetch(url)
+    if status != 200:
+        return [f"HTTP {status}"]
+    block = re.search(r'<section id="servers".*?</section>', html, re.S)
+    if not block:
+        return ["(sin bloque de servidores en el HTML)"]
+    hosts = re.findall(r"<li class=\"server[^\"]*\"><span>([^<]+)</span>", block.group(0))
+    if hosts:
+        return hosts
+    return ["(bloque sin <span>)"]
+
+
+def embed_status(embed: dict) -> dict:
+    url = embed.get("url", "")
+    status, html = fetch(url, referer=ROOT + "/")
+    info = {
+        "host": urlsplit(url).hostname,
+        "http": status,
+        "bytes": len(html),
+        "eval": "eval(function(p,a,c,k,e" in html,
+        "m3u8": len(re.findall(r"[^\"'\s]+\.m3u8[^\"'\s]*", html)),
+        "iframe": re.findall(r"<iframe[^>]+src=\"([^\"]+)\"", html)[:2],
+        "mp4": len(re.findall(r"[^\"'\s]+\.mp4[^\"'\s]*", html)),
+    }
+    if status == 200 and not html.startswith(("{", "<")):
+        info["head"] = html[:80]
+    return info
+
+
+def main() -> int:
+    targets = TARGETS
+    if len(sys.argv) > 1:
+        targets = [("movies", slug) for slug in sys.argv[1:]]
+    for post_type, slug in targets:
+        print(f"\n===== {post_type}/{slug}")
+        pid = post_id(post_type, slug)
+        print("id:", pid)
+        if not pid:
+            continue
+        embeds, raw = player_embeds(int(pid))
+        print("player por variante:", json.dumps(raw, ensure_ascii=False))
+        print("embeds:", json.dumps(embeds, ensure_ascii=False))
+        page = f"{ROOT}/{'peliculas' if post_type == 'movies' else 'series' if post_type == 'tvshows' else 'animes'}/{slug}/"
+        print("servidores en el HTML:", page_servers(page))
+        for embed in embeds:
+            print("  embed:", json.dumps(embed_status(embed), ensure_ascii=False)[:600])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
