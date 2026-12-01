@@ -435,5 +435,112 @@ def main() -> int:
     return 0
 
 
+
+
+def round_two() -> None:
+    """Segunda ronda: parámetros de filtrado, series largas y mapas de siteConfig."""
+    api_probe("single-serie-type", f"{API}/single?post_name=palacio-2026&post_type=tvshows")
+    api_probe("single-serie-plain", f"{API}/single?post_name=el-palacio-del-este-2026")
+    api_probe("single-anime", f"{API}/single?post_name=arcane-2021")
+    api_probe("episodes-anime", f"{API}/episodes?post_id=6789")
+    api_probe("episodes-anime-season2", f"{API}/episodes?post_id=6789&season=2")
+    api_probe("genres-multi", f"{API}/listing?page=1&post_type=movies&posts_per_page=2&genres=447,26")
+    api_probe("genres-animes", f"{API}/listing?page=1&post_type=animes&posts_per_page=2&genres=51")
+    api_probe("years-param", f"{API}/listing?page=1&post_type=movies&posts_per_page=2&years=78389")
+    api_probe("year-param", f"{API}/listing?page=1&post_type=movies&posts_per_page=2&year=2026")
+    api_probe("quality-param", f"{API}/listing?page=1&post_type=movies&posts_per_page=2&quality=61856")
+    api_probe("lang-param", f"{API}/listing?page=1&post_type=movies&posts_per_page=2&lang=latino")
+    api_probe("genres-and-search", f"{API}/search?query=guerra&post_type=movies&genres=26&posts_per_page=6")
+    api_probe("tops-limit", f"{API}/tops?range=all&limit=20&post_type=animes")
+    api_probe("wpf-episodes", f"{ROOT}/wp-json/wpf/v1/episodes?post_id=77612")
+
+    long_series = fetch(f"{API}/search?query=chicago&post_type=tvshows")[2]
+    try:
+        parsed = json.loads(long_series)
+        posts = ((parsed.get("data") or {}).get("posts") or [])
+    except Exception:  # noqa: BLE001
+        posts = []
+    if posts:
+        target = posts[0]
+        notice({"kind": "long-series", "id": target.get("_id"), "title": target.get("title")})
+        status, _, body = fetch(f"{API}/episodes?post_id={target.get('_id')}")
+        try:
+            payload = json.loads(body)
+        except Exception:  # noqa: BLE001
+            payload = {}
+        data = payload.get("data") or []
+        seasons = sorted({item.get("season_number") for item in data if isinstance(item, dict)})
+        notice(
+            {
+                "kind": "long-series-episodes",
+                "status": status,
+                "count": len(data),
+                "seasons": seasons[:20],
+                "first": data[0] if data else None,
+                "last": data[-1] if data else None,
+                "has_pagination": "pagination" in (payload.get("data") if isinstance(payload.get("data"), dict) else {}),
+            }
+        )
+        status2, _, body2 = fetch(f"{API}/episodes?post_id={target.get('_id')}&page=2")
+        try:
+            payload2 = json.loads(body2)
+        except Exception:  # noqa: BLE001
+            payload2 = {}
+        notice(
+            {
+                "kind": "long-series-episodes-page2",
+                "status": status2,
+                "count": len(payload2.get("data") or []),
+                "keys": sorted(payload2.keys()),
+            }
+        )
+
+    home = fetch(ROOT + "/home/")[2]
+    datas = first_match(r"datas:\{(.{0,60000})", home)
+    if datas:
+        for tax in ("genres", "quality", "lang", "years"):
+            block = first_match(r'"?%s"?\s*:\s*\{' % tax, datas)
+            start = re.search(r'"?%s"?\s*:\s*\{' % tax, datas)
+            if not start:
+                continue
+            depth = 0
+            fragment = ""
+            for index in range(start.end() - 1, min(len(datas), start.end() + 40000)):
+                char = datas[index]
+                if char == "{":
+                    depth += 1
+                elif char == "}":
+                    depth -= 1
+                    if depth == 0:
+                        fragment = datas[start.end() - 1 : index + 1]
+                        break
+            entries = re.findall(r'\\?"(\d+)\\?":\{\\?"name\\?":\\?"([^"\\]{1,60})', fragment)
+            notice(
+                {
+                    "kind": "site_config_tax",
+                    "tax": tax,
+                    "size": len(fragment),
+                    "count": len(entries),
+                    "entries": entries[:140],
+                }
+            )
+    notice(
+        {
+            "kind": "site_config_player",
+            "servers": first_match(r"servers=\{([^}]*)\}", home)[:400],
+            "reco": first_match(r"reco=\[([^\]]*)\]", home)[:200],
+            "passwords": first_match(r"passwords=\{([^}]*)\}", home)[:200],
+            "permalink_types": first_match(r"types:\{([^}]*)\}", home)[:400],
+            "permalink_taxs": first_match(r"taxs:\{([^}]*)\}", home)[:500],
+        }
+    )
+
+    iframe_match = re.search(r'<iframe[^>]+src="(https://vimeos\.net/[^"]+\?cf=[^"]+)"', fetch("https://videoapp.zip/e/movie/1368337", referer=ROOT + "/")[2])
+    if iframe_match:
+        vimeos_probe(iframe_match.group(1), "https://videoapp.zip/")
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    round_two()
+    sys.exit(code)
