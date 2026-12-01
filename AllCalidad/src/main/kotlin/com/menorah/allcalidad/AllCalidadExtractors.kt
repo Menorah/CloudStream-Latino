@@ -68,8 +68,6 @@ internal object AllCalidadVimeosParser {
     )
     private val ABSOLUTE_STREAM_REGEX = Regex("""https?://[^\s"'<>]+\.m3u8[^\s"'<>]*""")
     private val RELATIVE_STREAM_REGEX = Regex("""["'](/[^\s"'<>]+\.m3u8[^\s"'<>]*)["']""")
-    private val TRACKS_BLOCK_REGEX = Regex("""tracks\s*:\s*\[(.*?)]""", RegexOption.DOT_MATCHES_ALL)
-    private val TRACK_OBJECT_REGEX = Regex("""\{([^}]*)}""")
     private val TRACK_FILE_REGEX = Regex("""file\s*:\s*["']([^"']+)["']""")
     private val TRACK_LABEL_REGEX = Regex("""label\s*:\s*["']([^"']+)["']""")
     private val TRACK_KIND_REGEX = Regex("""kind\s*:\s*["']([^"']+)["']""")
@@ -132,9 +130,7 @@ internal object AllCalidadVimeosParser {
                 resolve(found.groupValues[1], baseUrl, origin)?.let { streams += it }
             }
 
-            val tracksBlock = TRACKS_BLOCK_REGEX.find(block)?.groupValues?.getOrNull(1).orEmpty()
-            for (objectMatch in TRACK_OBJECT_REGEX.findAll(tracksBlock)) {
-                val body = objectMatch.groupValues[1]
+            for (body in trackObjects(block)) {
                 val kind = TRACK_KIND_REGEX.find(body)?.groupValues?.getOrNull(1).orEmpty()
                 if (kind.isNotEmpty() &&
                     !kind.equals("captions", true) &&
@@ -156,6 +152,24 @@ internal object AllCalidadVimeosParser {
             streams = streams.map { it.replace("\\/", "/") }.distinct(),
             subtitles = subtitles.distinctBy { it.second },
         )
+    }
+
+    /**
+     * Recorre `tracks:[{...},{...}]` sin expresiones regulares con llaves, porque el
+     * motor de regex de Android (ICU) rechaza `[^}]` y deja la clase sin inicializar.
+     */
+    private fun trackObjects(block: String): List<String> {
+        val start = block.indexOf("tracks")
+        if (start < 0) return emptyList()
+        val open = block.indexOf('[', start)
+        if (open < 0) return emptyList()
+        val close = block.indexOf(']', open)
+        if (close < 0) return emptyList()
+        val tracks = block.substring(open + 1, close)
+        return tracks.split('{').drop(1).map { chunk ->
+            val body = chunk.substringBefore('}')
+            body
+        }.filter { it.isNotBlank() }
     }
 
     private fun resolve(raw: String, baseUrl: String, origin: String): String? {
