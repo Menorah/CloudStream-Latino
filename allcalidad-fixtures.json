@@ -1,0 +1,1148 @@
+{
+ "listing_movies": {
+  "url": "https://allcalidad.re/api/rest/listing?page=1&post_type=movies&posts_per_page=3",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": {
+    "posts": [
+     {
+      "_id": 78575,
+      "title": "Recetas del alma (2008)",
+      "overview": "Abandonada inesperadamente por su novio, una joven norteamericana llamada Abby (Brittany Murphy) se encuentra de repente sola y sin saber qué hacer en la ciudad de Tokyo.",
+      "slug": "recetas-del-alma-2008",
+      "images": {
+       "poster": "/thumbs/3a0a92a3572e8c0b7088ea134dd6af3f_hd.webp",
+       "backdrop": "/backdrops/3a0a92a3572e8c0b7088ea134dd6af3f.webp",
+       "logo": "/logos/3a0a92a3572e8c0b7088ea134dd6af3f.webp"
+      },
+      "trailer": "",
+      "rating": "6.6",
+      "genres": [
+       156,
+       216,
+       239
+      ],
+      "quality": [
+       61856,
+       61858
+      ],
+      "years": [
+       811
+      ],
+      "type": "movies",
+      "release_date": "2008-02-08",
+      "last_update": "2026-11-15 04:50:48",
+      "vote_count": "390",
+      "runtime": "102.0",
+      "original_title": "The Ramen Girl",
+      "gallery": "/21mAnWSUYLAIJpmqUd1QgzblpcM.jpg\n/1n7cFY3SljYHpe9oa0OfuYxYmAk.jpg\n/gxTkft9YHzMOrnf1HhRkkMoiIwi.jpg\n/3FJDWPsbXFxEZQujgBr2ZUWoelW.jpg\n/Ahisx0A8De8lBXu31SIZRO9SHiI.jpg\n",
+      "tagline": ""
+     },
+     {
+      "_id": 78573,
+      "title": "El Dictador (2012)",
+      "overview": "El Almirante Haffaz Aladeen (Baron Cohen), un dictador antioccidental, arriesga su vida con tal de evitar el establecimiento de la democracia en Wadiya, un país norafricano con recursos petrolíferos. Su más fiel consejero es su tío Tamir (Ben Kingsley), Jefe de la Policía Secreta, Jefe de Seguridad y Proveedor de Mujeres. Por desgracia para Aladeen y sus consejeros, Occidente ha empezado a inmiscuirse en los asuntos de Wadiya, país que ha sido sancionado varias veces por las Naciones Unidas en la última década. Tras sufrir un atentado que le cuesta la vida a uno de sus consejeros, Tamir convence a Aladeen para que vaya a Nueva York a solucionar la cuestión en la ONU",
+      "slug": "el-dictador-2012",
+      "images": {
+       "poster": "/thumbs/1145e5efb9dbf2e86c05bbad7cbca67e_hd.webp",
+       "backdrop": "/backdrops/1145e5efb9dbf2e86c05bbad7cbca67e.webp",
+       "logo": "/logos/1145e5efb9dbf2e86c05bbad7cbca67e.webp"
+      },
+      "trailer": "cYplvwBvGA4",
+      "rating": "6.3",
+      "genres": [
+       216
+      ],
+      "quality": [
+       61856
+      ],
+      "years": [
+       1151
+      ],
+      "type": "movies",
+      "release_date": "2012-05-15",
+      "last_update": "2026-11-15 02:57:37",
+      "vote_count": "6737",
+      "runtime": "83.0",
+      "original_title": "The Dictator",
+      "gallery": "/jWq20KNbg5txb28tLxJl0yLYuxp.jpg\n/wDx8lSt6JpLfQ9uFQ7I9cHpluIs.jpg\n/wGXnUgT8RtFZJM4NnzVOfaR6dJw.jpg\n/eIYaphKm1jEqj9fQEw36KfwsBNO.jpg\n/cL6SMtPWkooZ4t6v3lj3kN7NYcv.jpg\n/s5X9AHtyI45nNtid9lwRPI0YSYT.jpg\n/qDnErgNyDmBW5FhlUrHEFCqrSLG.jpg\n/gfao348tXkKVe3gpHBY8t7qiyvp.jpg\n/26iPtwo1UCK2UZW5hkVh5wckYLW.jpg\n/33SjqUlmmWH3LrUpX7IrxlGgRs1.jpg",
+      "tagline": ""
+     },
+     {
+      "_id": 78572,
+      "title": "My Cherie Amour (2025)",
+      "overview": "Aún no hemos añadido una sinopsis para este título. <br />¡Gracias por tu paciencia! Estamos trabajando para agregarla pronto.",
+      "slug": "my-cherie-amour-2025",
+      "images": {
+       "poster": "/thumbs/1969b50848fafc38bd805dd4624e9bf2_hd.webp",
+       "backdrop": "/backdrops/1969b50848fafc38bd805dd4624e9bf2.webp",
+       "logo": "/logos/1969b50848fafc38bd805dd4624e9bf2.webp"
+      },
+      "trailer": "",
+      "rating": "0.0",
+      "genres": [
+       295
+      ],
+      "quality": [
+       61863
+      ],
+      "years": [
+       62146
+      ],
+      "type": "movies",
+      "release_date": "2025-12-05",
+      "last_update": "2026-11-14 22:34:36",
+      "vote_count": "0",
+      "runtime": "0.0",
+      "original_title": "My Cherie Amour",
+      "gallery": "",
+      "tagline": ""
+     }
+    ],
+    "pagination": {
+     "current_page": 1,
+     "last_page": 3119,
+     "per_page": 3,
+     "total": 9356,
+     "next_page_url": "https://allcalidad.re/api/rest/listing?page=2",
+     "prev_page_url": null
+    }
+   }
+  }
+ },
+ "listing_tvshows": {
+  "url": "https://allcalidad.re/api/rest/listing?page=1&post_type=tvshows&posts_per_page=2",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": {
+    "posts": [
+     {
+      "_id": 78469,
+      "title": "Ben 10: Ultimate Alien (2010)",
+      "overview": "Serie de dibujos animados sobre un superhéroe de 16 años llamado Ben Tennyson, quien lucha contra villanos usando el Ultimatrix, un aparato que lo transforma en diversos héroes alienígenas.",
+      "slug": "ben-10-ultimate-alien-2010",
+      "images": {
+       "poster": "/thumbs/f16805d9fc37f021a682d86ab3013bb7_hd.webp",
+       "backdrop": "/backdrops/f16805d9fc37f021a682d86ab3013bb7.webp",
+       "logo": "/logos/f16805d9fc37f021a682d86ab3013bb7.webp"
+      },
+      "trailer": "",
+      "rating": "8.2",
+      "genres": [
+       51,
+       658,
+       677,
+       695
+      ],
+      "quality": [
+       93123
+      ],
+      "years": [
+       7642
+      ],
+      "type": "tvshows",
+      "release_date": "2010-04-23",
+      "last_update": "2026-11-14 18:50:06",
+      "vote_count": "",
+      "runtime": "23.0",
+      "original_title": "Ben 10: Ultimate Alien",
+      "gallery": "/oGEF6kQLGsreSrUtcKg4F2p1Bqz.jpg\n/hKxGRAPFHEjNWNLM6yl2WoiXJiJ.jpg\n/7iD0WcrUF9KTjLqkxdStf8P9wio.jpg\n/vf8NSuUn4byqsduOVv0OPczzZNT.jpg\n/zQ6NRtZk74k0bRcrS7DK5RB3YlF.jpg\n/mwSvHboili81O7OEqu1RJebkhn1.jpg\n/ogrIbxTgnb4o2iwW53wLy9PGafi.jpg\n/GUqSR6NDqgdPQRhmo0fdUFT6Fw.jpg\n",
+      "tagline": ""
+     },
+     {
+      "_id": 78451,
+      "title": "Ben 10: Alien Force (2008)",
+      "overview": "Benn Tennyson tiene ahora 15 años y busca en convertirse otra vez en un líder Omnitrix y luchar contra la Highbreed que están destruyendo la Tierra.",
+      "slug": "ben-10-alien-force-2008",
+      "images": {
+       "poster": "/thumbs/4c9d1fbce4890fc2731b6a61262313b1_hd.webp",
+       "backdrop": "/backdrops/4c9d1fbce4890fc2731b6a61262313b1.webp",
+       "logo": "/logos/4c9d1fbce4890fc2731b6a61262313b1.webp"
+      },
+      "trailer": "xjewrso4pR4",
+      "rating": "8.3",
+      "genres": [
+       51,
+       658,
+       677
+      ],
+      "quality": [
+       93123
+      ],
+      "years": [
+       811
+      ],
+      "type": "tvshows",
+      "release_date": "2008-04-18",
+      "last_update": "2026-11-14 18:09:10",
+      "vote_count": "",
+      "runtime": "23.0",
+      "original_title": "Ben 10: Alien Force",
+      "gallery": "/dE28FZ6HKbsM8cJxlYk4WL0vuhU.jpg\n/3RB6hSf5Fy8yMaAP27c5Oty498P.jpg\n/gm6SDkSEdar6GOmIv7kwXQFYAv4.jpg\n/A9jKFayWuYmuAucMCLKV3CIkLkW.jpg\n/3NOaBDnUCTZ4sZ7r1FuxF0fZ8d1.jpg\n/gzw8eylNWWDCJDCrqaZ8KkY9jHL.jpg\n/5Ft2g1m7u0DNj6X7M1OxgQR4sgl.jpg\n/cEBGfQzZ2l1pDBuu03Ec7hOi3Vj.jpg\n/qvp6UXEGIvmYtW6qPiQp2AVjlqq.jpg\n/psO2i1K1S4MToT2Qh1OVi5U1AUi.jpg",
+      "tagline": ""
+     }
+    ],
+    "pagination": {
+     "current_page": 1,
+     "last_page": 597,
+     "per_page": 2,
+     "total": 1193,
+     "next_page_url": "https://allcalidad.re/api/rest/listing?page=2",
+     "prev_page_url": null
+    }
+   }
+  }
+ },
+ "listing_genre": {
+  "url": "https://allcalidad.re/api/rest/listing?page=1&post_type=movies&posts_per_page=2&genres=447",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": {
+    "posts": [
+     {
+      "_id": 5889,
+      "title": "El juego del miedo (2004)",
+      "overview": "Adam se despierta encadenado a un tubo oxidado dentro de una decrépita cámara subterránea. A su lado, hay otra persona encadenada, el Dr. Lawrence Gordon. Entre ellos hay un hombre muerto. Ninguno de los dos sabe por qué está allí, pero tienen un casette con instrucciones para que el Dr. Gordon mate a Adam en un plazo de ocho horas. Recordando una investigación de asesinato llevada a cabo por un detective llamado Tapp, Gordon descubre que él y Adam son victimas de un psicópata conocido como Jigsaw. Sólo disponen de unas horas para desenredar el complicado rompecabezas en el que están inmersos.",
+      "slug": "el-juego-del-miedo-2004",
+      "images": {
+       "poster": "/thumbs/38af86134b65d0f10fe33d30dd76442e_hd.webp",
+       "backdrop": "/backdrops/38af86134b65d0f10fe33d30dd76442e.webp",
+       "logo": "/logos/38af86134b65d0f10fe33d30dd76442e.webp"
+      },
+      "trailer": "0bHDblokwv0",
+      "rating": "7.4",
+      "genres": [
+       135,
+       273,
+       447
+      ],
+      "quality": [
+       61855,
+       61856
+      ],
+      "years": [
+       222
+      ],
+      "type": "movies",
+      "release_date": "2004-10-01",
+      "last_update": "2024-12-20 23:55:20",
+      "vote_count": "9227",
+      "runtime": "100.0",
+      "original_title": "Saw",
+      "gallery": "/ok4ot3YbfDYZcINXf91JUfq3maB.jpg\n/qtWjZgCmslPwjP4DFUcLBUj13GV.jpg\n/wkTEdiZFa8wmZsRUxunHKsrA9r9.jpg\n/hdQcJFEy1GSYzwVOE0VOOAAexs8.jpg\n/l6HHHyRz7YQ52TMhSVue7x9EvAc.jpg\n/smPN79LV9V5rCZaCXGZQr4kS8DV.jpg\n/lJlCRzKV7UL0jpOSRyvLMwcM265.jpg\n/rG1qdRKpC7pk7cXBKoO903I8Wbd.jpg\n/lQLzaIFVsZkDbaTMJHEnjETkYIR.jpg\n/2BDxmILCISWC0ElzUobGCytZkdF.jpg",
+      "tagline": ""
+     },
+     {
+      "_id": 5948,
+      "title": "El juego del miedo 3 (2006)",
+      "overview": "Nuevas y macabras aventuras del siniestro Jigsaw, el hombre que mueve los hilos de los espantosos juegos que han aterrorizado a la comunidad y desconcertado a la policía. Jigsaw, una vez más, ha conseguido escapar, esta vez con la ayuda de su nueva aprendiz, Amanda (Shawnee Smith). Mientras la policía local intenta localizarle, el Doctor Lynn Denlon (Bahar Soomekh) y Jeff (Angus Macfayden) no saben que están a punto de convertirse en los siguientes peones de este horrible juego.",
+      "slug": "el-juego-del-miedo-3-2006",
+      "images": {
+       "poster": "/thumbs/ca46c1b9512a7a8315fa3c5a946e8265_hd.webp",
+       "backdrop": "/backdrops/ca46c1b9512a7a8315fa3c5a946e8265.webp",
+       "logo": "/logos/ca46c1b9512a7a8315fa3c5a946e8265.webp"
+      },
+      "trailer": "zLLDDSknHaI",
+      "rating": "6.4",
+      "genres": [
+       135,
+       295,
+       447
+      ],
+      "quality": [
+       61855,
+       61856
+      ],
+      "years": [
+       246
+      ],
+      "type": "movies",
+      "release_date": "2006-10-26",
+      "last_update": "2024-12-20 23:56:18",
+      "vote_count": "4528",
+      "runtime": "107.0",
+      "original_title": "Saw III",
+      "gallery": "/qx8Pb3nVnHLBizI9792pbRN5nnm.jpg\n/kquJm3gXnMxKQyDTpoCrwWROzmI.jpg\n/7QpzvBxlyP2cVYFZQLa4HmxgN7N.jpg\n/lQUN1I1o0BqIjGuvS1AxYDaQSEh.jpg\n/z98BKTi8yEUa00EVi434XrX6FZQ.jpg\n/svWap5S6BU3DcRpJmEjhUJbxDtt.jpg\n/iTIeu4pjAUcnNwCOuatc84vgD3L.jpg\n/qhgnzYIJgh54ceGtg362CVz2sTL.jpg\n/wlbwgZtDrIY1Kpcfgjb4k5o4sHP.jpg\n/oGEdzDQ64AYvIXAefLMw3HHT1ok.jpg",
+      "tagline": ""
+     }
+    ],
+    "pagination": {
+     "current_page": 1,
+     "last_page": 804,
+     "per_page": 2,
+     "total": 1608,
+     "next_page_url": "https://allcalidad.re/api/rest/listing?page=2",
+     "prev_page_url": null
+    }
+   }
+  }
+ },
+ "search": {
+  "url": "https://allcalidad.re/api/rest/search?query=odisea&post_type=movies,tvshows,animes",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": {
+    "posts": [
+     {
+      "_id": 72531,
+      "title": "La Odisea: El Regreso (2024)",
+      "overview": "Después de 20 años de ausencia, Odiseo llega a las costas de Ítaca, demacrado e irreconocible. El Rey finalmente ha regresado a casa, pero mucho ha cambiado en su reino desde que partió para luchar en la guerra de Troya.",
+      "slug": "la-odisea-el-regreso-2024",
+      "images": {
+       "poster": "/thumbs/824d6a753841953a88aa75fb08b3893f_hd.webp",
+       "backdrop": "/backdrops/824d6a753841953a88aa75fb08b3893f.webp",
+       "logo": "/logos/824d6a753841953a88aa75fb08b3893f.webp"
+      },
+      "trailer": "aOQQ45ddYdk",
+      "rating": "6.6",
+      "genres": [
+       25,
+       156,
+       429
+      ],
+      "quality": [
+       61856
+      ],
+      "years": [
+       1241
+      ],
+      "type": "movies",
+      "release_date": "2024-11-28",
+      "last_update": "2026-10-16 01:19:14",
+      "vote_count": "569",
+      "runtime": "116.0",
+      "original_title": "The Return",
+      "gallery": "/vgT0kAaWU88do5RrCfHhXRVPnXM.jpg\n/rpborfVPx4kLTaxaUIIk4E0umu2.jpg\n/iI0qvHy2uN1x2mhz1iCuK3HkMs7.jpg\n/1PoZkoAWLm6m0wQjnLdoIQLCWFq.jpg\n/3bxH5rtU4dlCAPLGdZLXb0l6Vy4.jpg\n/du7J8uFg4Uh2SKLauKbgT9LrU70.jpg\n/N4POeytUR3atmnbH5FJ3jSmjcK.jpg\n/tMwUxBX6ezdw4xP9TZ2dv8nRJQJ.jpg\n/8UEYuwZ4MJqxP2z2XSFdETPsrlX.jpg\n/tezJTuJFMG0WBi89AjTi4fujeUd.jpg",
+      "tagline": ""
+     },
+     {
+      "_id": 58978,
+      "title": "La Odisea (2026)",
+      "overview": "Odiseo, el legendario rey de Ítaca, emprende un largo y peligroso viaje de regreso a casa tras la guerra de Troya. A lo largo de su travesía, se ve obligado a enfrentarse a los caprichos de los dioses, a monstruos mitológicos y a pruebas que ponen a prueba su astucia y su humanidad hasta el límite.",
+      "slug": "la-odisea-2026",
+      "images": {
+       "poster": "/thumbs/56f61abc04a00975a2d035c36607559e_hd.webp",
+       "backdrop": "/backdrops/56f61abc04a00975a2d035c36607559e.webp",
+       "logo": "/logos/56f61abc04a00975a2d035c36607559e.webp"
+      },
+      "trailer": "AyIZ9tiiN8I",
+      "rating": "7.9",
+      "genres": [
+       25,
+       26,
+       109
+      ],
+      "quality": [
+       61856
+      ],
+      "years": [
+       78389
+      ],
+      "type": "movies",
+      "release_date": "2026-07-15",
+      "last_update": "2026-07-22 00:33:15",
+      "vote_count": "834",
+      "runtime": "172.0",
+      "original_title": "The Odyssey",
+      "gallery": "/r57L2UBLPKcHdZQYg8tagv9XqK2.jpg\n/tYuC9kUwqhpDQ3pv1kLMqyMF1Jw.jpg\n/n3D2Lmwomtbc4SZFO8hLtLL0b5q.jpg\n/m3Pom6pbD51bBv3syz8NMHda3fz.jpg\n/twiVn9oFXOVR0uoYgawyEBlnFu8.jpg\n/kGCOfQpITTI0rKzrVMRGOFteszf.jpg\n/tHXLfH9oHsB5Q5Pu5ijrs8w8sCt.jpg\n/9DB2F1gMf9lPjkErU5a2ty2FZ65.jpg\n/rsX8axAW9OShBvGHxaT17hF8eCs.jpg\n/sSIzzVhhLfgLKVBcAUv0X6cLYz9.jpg",
+      "tagline": "Desafía a los dioses."
+     },
+     {
+      "_id": 55805,
+      "title": "2001: Odisea del Espacio (1968)",
+      "overview": "La historia de la humanidad, en diversos estadios del pasado y del futuro, es narrada en la película de ciencia-ficción de culto por excelencia de la historia del cine. Hace millones de años, en los albores del nacimiento del homo sapiens, unos simios descubren un monolito que les lleva a un estadio de inteligencia superior. Otro monolito vuelve a aparecer, millones de años después, enterrado en una luna, lo que provoca el interés de los científicos humanos. Por último, HAL 9000, una máquina de inteligencia artificial, es la encargada de todos los sistemas de una nave espacial tripulada durante una misión de la NASA.",
+      "slug": "2001-odisea-del-espacio-1968",
+      "images": {
+       "poster": "/thumbs/44f683a84163b3523afe57c2e008bc8c_hd.webp",
+       "backdrop": "/backdrops/44f683a84163b3523afe57c2e008bc8c.webp",
+       "logo": "/logos/44f683a84163b3523afe57c2e008bc8c.webp"
+      },
+      "trailer": "kR2r-A9H3Kg",
+      "rating": "8.0",
+      "genres": [
+       25,
+       27,
+       273
+      ],
+      "quality": [
+       61855,
+       61856
+      ],
+      "years": [
+       256
+      ],
+      "type": "movies",
+      "release_date": "1968-04-02",
+      "last_update": "2026-06-23 19:36:15",
+      "vote_count": "12647",
+      "runtime": "149.0",
+      "original_title": "2001: A Space Odyssey",
+      "gallery": "/w5IDXtifKntw0ajv2co7jFlTQDM.jpg\n/spoZUN4X1KiOc5S0plOyGAXLNtb.jpg\n/yfnDgz3Kiv0IkdujrFRh1vcd7Yu.jpg\n/6gyZF4SeifiUUYDELkCS8nOqsu2.jpg\n/kCEXA22ASuq7Y29jnngyaisyA0X.jpg\n/vCkC4lHpJZNVUGzdWAF09UKK8by.jpg\n/sNYSbzWITnFUwvKRcHQ6HM822ST.jpg\n/lpat8k4QmykxmHBVfwN9VFF5rpv.jpg\n/eOMqlXIPqIbDxWqDDNYNN37AvJw.jpg\n/czrTZnZgSwtIofk0UYrRMicVgHB.jpg",
+      "tagline": ""
+     },
+     {
+      "_id": 41231,
+      "title": "La odisea de los giles (2019)",
+      "overview": "Provincia de Buenos Aires, fines del 2001. Un grupo de amigos y vecinos pierde el dinero que había logrado reunir para reflotar una vieja cooperativa agrícola. Al poco tiempo, descubren que sus ahorros se perdieron por una estafa realizada por un inescrupuloso abogado y un gerente de banco que contaban con información de lo que se iba a desencadenar en el país. Al enterarse de lo sucedido, este grupo de vecinos decide organizarse y armar un minucioso plan con el objetivo de recuperar lo que les pertenece.",
+      "slug": "la-odisea-de-los-giles-2019",
+      "images": {
+       "poster": "/thumbs/48809ffc86d458ce8a8893c304748ff7_hd.webp",
+       "backdrop": "/backdrops/48809ffc86d458ce8a8893c304748ff7.webp",
+       "logo": "/logos/48809ffc86d458ce8a8893c304748ff7.webp"
+      },
+      "trailer": "JLGouIpUrXg",
+      "rating": "7.6",
+      "genres": [
+       216,
+       295
+      ],
+      "quality": [
+       61856
+      ],
+      "years": [
+       1424
+      ],
+      "type": "movies",
+      "release_date": "2019-08-15",
+      "last_update": "2025-11-17 23:35:06",
+      "vote_count": "588",
+      "runtime": "118.0",
+      "original_title": "La odisea de los giles",
+      "gallery": "/1lVzpmCxVd7SNSswEIfFND4I2si.jpg\n/8DchpjXPy6QEeUq1X1nJUdFIc6L.jpg\n/ka1E9nBSU1HR4D5BeQkUdybPuI3.jpg\n/zR33MgJEsWRhLSK9yn5rHauZ7J9.jpg\n/ziBcnm2zbMMBHH0TjRePlE5UQJR.jpg\n/431KEqTcCkKIjIF5Vl22yP8LJGT.jpg\n/a6wWVJYfwoFyF4xZDbdUVcsCTHL.jpg\n",
+      "tagline": ""
+     }
+    ],
+    "pagination": {
+     "current_page": 1,
+     "last_page": 1,
+     "per_page": 9,
+     "total": 4,
+     "next_page_url": null,
+     "prev_page_url": null
+    }
+   }
+  }
+ },
+ "single_movie": {
+  "url": "https://allcalidad.re/api/rest/single?post_name=la-odisea-2026",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": {
+    "_id": 58978,
+    "title": "La Odisea (2026)",
+    "overview": "Odiseo, el legendario rey de Ítaca, emprende un largo y peligroso viaje de regreso a casa tras la guerra de Troya. A lo largo de su travesía, se ve obligado a enfrentarse a los caprichos de los dioses, a monstruos mitológicos y a pruebas que ponen a prueba su astucia y su humanidad hasta el límite.",
+    "slug": "la-odisea-2026",
+    "images": {
+     "poster": "/thumbs/56f61abc04a00975a2d035c36607559e_hd.webp",
+     "backdrop": "/backdrops/56f61abc04a00975a2d035c36607559e.webp",
+     "logo": "/logos/56f61abc04a00975a2d035c36607559e.webp"
+    },
+    "trailer": "AyIZ9tiiN8I",
+    "rating": "7.9",
+    "genres": [
+     25,
+     26,
+     109
+    ],
+    "quality": [
+     61856
+    ],
+    "years": [
+     78389
+    ],
+    "type": "movies",
+    "release_date": "2026-07-15",
+    "last_update": "2026-07-22 00:33:15",
+    "vote_count": "834",
+    "runtime": "172.0",
+    "original_title": "The Odyssey",
+    "gallery": "/r57L2UBLPKcHdZQYg8tagv9XqK2.jpg\n/tYuC9kUwqhpDQ3pv1kLMqyMF1Jw.jpg\n/n3D2Lmwomtbc4SZFO8hLtLL0b5q.jpg\n/m3Pom6pbD51bBv3syz8NMHda3fz.jpg\n/twiVn9oFXOVR0uoYgawyEBlnFu8.jpg\n/kGCOfQpITTI0rKzrVMRGOFteszf.jpg\n/tHXLfH9oHsB5Q5Pu5ijrs8w8sCt.jpg\n/9DB2F1gMf9lPjkErU5a2ty2FZ65.jpg\n/rsX8axAW9OShBvGHxaT17hF8eCs.jpg\n/sSIzzVhhLfgLKVBcAUv0X6cLYz9.jpg",
+    "tagline": "Desafía a los dioses."
+   }
+  }
+ },
+ "single_series": {
+  "url": "https://allcalidad.re/api/rest/single?post_name=palacio-2026&post_type=tvshows",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": {
+    "_id": 77612,
+    "title": "Palacio (2026)",
+    "overview": "Noviembre de 1985: el M-19 se toma el Palacio de Justicia en Bogotá, desatando una jornada de violencia que cambiará a Colombia para siempre. Entre el fuego cruzado, rehenes desesperados, un ejército implacable y una guerrilla dispuesta a perderlo todo, la nación presencia por primera vez la guerra destrozando el corazón de la ciudad. Las consecuencias de la toma dejarán una huella indeleble en los sobrevivientes y en las familias que buscarán justicia durante décadas. A las 27 horas de horror le seguirán 40 años de preguntas sin resolver.",
+    "slug": "palacio-2026",
+    "images": {
+     "poster": "/thumbs/b45f9cda90ab600a4b7307934fedde1b_hd.webp",
+     "backdrop": "/backdrops/b45f9cda90ab600a4b7307934fedde1b.webp",
+     "logo": "/logos/b45f9cda90ab600a4b7307934fedde1b.webp"
+    },
+    "trailer": "",
+    "rating": "8.0",
+    "genres": [
+     135,
+     156
+    ],
+    "quality": [
+     61856
+    ],
+    "years": [
+     78389
+    ],
+    "type": "tvshows",
+    "release_date": "2026-11-06",
+    "last_update": "2026-11-11 23:39:05",
+    "vote_count": "",
+    "runtime": "0.0",
+    "original_title": "Palacio",
+    "gallery": "/4GTqXYOKpd1BbDsSJoYyiM8dUv8.jpg\n",
+    "tagline": ""
+   }
+  }
+ },
+ "single_anime": {
+  "url": "https://allcalidad.re/api/rest/single?post_name=arcane-2021&post_type=animes",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": {
+    "_id": 6789,
+    "title": "Arcane (2021)",
+    "overview": "Mientras la discordia separa las ciudades gemelas de Piltóver y Zaun, dos hermanas se enfrentan en una guerra feroz entre tecnologías mágicas y convicciones opuestas.",
+    "slug": "arcane-2021",
+    "images": {
+     "poster": "/thumbs/5e550d516b252b5d3e9a239590372fed_hd.webp",
+     "backdrop": "/backdrops/5e550d516b252b5d3e9a239590372fed.webp",
+     "logo": "/logos/5e550d516b252b5d3e9a239590372fed.webp"
+    },
+    "trailer": "",
+    "rating": "8.8",
+    "genres": [
+     51,
+     156,
+     273,
+     658,
+     677
+    ],
+    "quality": [
+     61855,
+     61856
+    ],
+    "years": [
+     1442
+    ],
+    "type": "animes",
+    "release_date": "2021-11-06",
+    "last_update": "2026-11-18 06:32:55",
+    "vote_count": "",
+    "runtime": "0.0",
+    "original_title": "Arcane",
+    "gallery": "/sYXLeu5usz6yEz0k00FYvtEdodD.jpg\n/wQEW3xLrQAThu1GvqpsKQyejrYS.jpg\n/q8eejQcg1bAqImEV8jh8RtBD4uH.jpg\n/h3lxWQgiyWxgV5wFxfKFkA8y0Aq.jpg\n/rkB4LyZHo1NHXFEDHl9vSD9r1lI.jpg\n/cJ0vEnEGWZDv2a5SRRRGxtRTlPm.jpg\n/4ACkRHJCMXdNUUBem3Z0n1CclKf.jpg\n/cmSHWazuSaXJWGPQo1A7sPT33ac.jpg\n/ePbLKxS5sKnSGSgZt9XWB0jYmX7.jpg\n/b2htodYjErlpcMu8X34kTvmx52b.jpg",
+    "tagline": ""
+   }
+  }
+ },
+ "episodes": {
+  "url": "https://allcalidad.re/api/rest/episodes?post_id=77612",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": [
+    {
+     "_id": 77614,
+     "title": "Palacio: Temporada 1 Episodio 1",
+     "slug": "palacio-temporada-1-episodio-1",
+     "type": "episodes",
+     "episode_type": "standard",
+     "overview": "En noviembre de 1985, una pareja tiene una cita en el Palacio de Justicia de Colombia. Mientras aumentan las tensiones entre el Gobierno y el M‑19, un plan se pone en marcha.",
+     "runtime": "51",
+     "show_id": "297491",
+     "still_path": "",
+     "vote_average": "9",
+     "vote_count": "1",
+     "season_number": 1,
+     "episode_number": 1
+    },
+    {
+     "_id": 77615,
+     "title": "Palacio: Temporada 1 Episodio 2",
+     "slug": "palacio-temporada-1-episodio-2",
+     "type": "episodes",
+     "episode_type": "standard",
+     "overview": "Dentro del Palacio, los rebeldes armados retienen a los rehenes. Afuera, el ejército contraataca, mientras miles de familias desesperadas esperan recibir noticias…",
+     "runtime": "49",
+     "show_id": "297491",
+     "still_path": "",
+     "vote_average": "8",
+     "vote_count": "1",
+     "season_number": 1,
+     "episode_number": 2
+    },
+    {
+     "_id": 77616,
+     "title": "Palacio: Temporada 1 Episodio 3",
+     "slug": "palacio-temporada-1-episodio-3",
+     "type": "episodes",
+     "episode_type": "standard",
+     "overview": "Las radios de la guerrilla fallan, y sus peticiones de cese al fuego son ignoradas. Una semana después de la toma, la periodista Olga Behar habla con una guerrillera sobreviviente.",
+     "runtime": "49",
+     "show_id": "297491",
+     "still_path": "",
+     "vote_average": "0",
+     "vote_count": "0",
+     "season_number": 1,
+     "episode_number": 3
+    },
+    {
+     "_id": 77617,
+     "title": "Palacio: Temporada 1 Episodio 4",
+     "slug": "palacio-temporada-1-episodio-4",
+     "type": "episodes",
+     "episode_type": "standard",
+     "overview": "Tres meses después del asedio, Pilar y Umaña trabajan juntos para interrogar a los militares. La investigación de Olga la empuja al centro de una historia más oscura.",
+     "runtime": "53",
+     "show_id": "297491",
+     "still_path": "",
+     "vote_average": "0",
+     "vote_count": "0",
+     "season_number": 1,
+     "episode_number": 4
+    },
+    {
+     "_id": 77618,
+     "title": "Palacio: Temporada 1 Episodio 5",
+     "slug": "palacio-temporada-1-episodio-5",
+     "type": "episodes",
+     "episode_type": "standard",
+     "overview": "Mientras el ejército combate al M‑19, los rehenes enfrentan nuevas incertidumbres. Doce años después, un hallazgo macabro genera más preguntas que respuestas.",
+     "runtime": "46",
+     "show_id": "297491",
+     "still_path": "",
+     "vote_average": "0",
+     "vote_count": "0",
+     "season_number": 1,
+     "episode_number": 5
+    },
+    {
+     "_id": 77619,
+     "title": "Palacio: Temporada 1 Episodio 6",
+     "slug": "palacio-temporada-1-episodio-6",
+     "type": "episodes",
+     "episode_type": "standard",
+     "overview": "Veinte años después del asedio, un nuevo fiscal reabre el caso. Los videos que Olga obtuvo como prueba son incautados, y las tácticas del ejército se recrudecen.",
+     "runtime": "52",
+     "show_id": "297491",
+     "still_path": "",
+     "vote_average": "0",
+     "vote_count": "0",
+     "season_number": 1,
+     "episode_number": 6
+    },
+    {
+     "_id": 77620,
+     "title": "Palacio: Temporada 1 Episodio 7",
+     "slug": "palacio-temporada-1-episodio-7",
+     "type": "episodes",
+     "episode_type": "standard",
+     "overview": "Ángela interroga a los militares. A medida que la crisis en el Palacio se agrava, el M‑19 y los rehenes se dan cuenta de que es demasiado tarde para rendirse.",
+     "runtime": "47",
+     "show_id": "297491",
+     "still_path": "",
+     "vote_average": "0",
+     "vote_count": "0",
+     "season_number": 1,
+     "episode_number": 7
+    },
+    {
+     "_id": 77621,
+     "title": "Palacio: Temporada 1 Episodio 8",
+     "slug": "palacio-temporada-1-episodio-8",
+     "type": "episodes",
+     "episode_type": "finale",
+     "overview": "Los videos y los mensajes de radio se alzan como las pruebas clave del juicio que las familias han esperado durante años, y así la justicia finalmente se pone en marcha.",
+     "runtime": "64",
+     "show_id": "297491",
+     "still_path": "",
+     "vote_average": "0",
+     "vote_count": "0",
+     "season_number": 1,
+     "episode_number": 8
+    }
+   ]
+  }
+ },
+ "player_movie": {
+  "url": "https://allcalidad.re/api/rest/player?post_id=58978&_any=1",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": {
+    "embeds": [
+     {
+      "lang": "latino - ingles - portugues",
+      "quality": "Dual 1080p",
+      "url": "https://vimeos.net/embed-oal7xdj7st0c.html"
+     },
+     {
+      "lang": "latino - ingles - portugues",
+      "quality": "Dual 1080p",
+      "url": "https://videoapp.zip/e/movie/1368337"
+     }
+    ],
+    "downloads": [
+     {
+      "format": null,
+      "language": "Latino - Inglés",
+      "legacyLanguageLabel": "latino - inglés",
+      "medium": "download",
+      "provider": "1fichier",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "1fichier",
+      "size": null,
+      "subtitle": false,
+      "url": "https://1fichier.com/?z29gsceqomedhyq8fape",
+      "sid": 6,
+      "season": 0,
+      "episode": 0,
+      "lang": "latino - inglés"
+     },
+     {
+      "format": null,
+      "language": "Latino - Inglés",
+      "legacyLanguageLabel": "latino - inglés",
+      "medium": "download",
+      "provider": "mega",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "mega",
+      "size": null,
+      "subtitle": false,
+      "url": "https://mega.nz/file/Pvh3zSQS#FEZ5YL2A5Ebq76c2NAcOGloO0Q2fDKl0mPVGyf8g5Iw",
+      "sid": 6,
+      "season": 0,
+      "episode": 0,
+      "lang": "latino - inglés"
+     },
+     {
+      "format": null,
+      "language": "Latino - Inglés",
+      "legacyLanguageLabel": "latino - inglés",
+      "medium": "download",
+      "provider": "megaup",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "megaup",
+      "size": null,
+      "subtitle": false,
+      "url": "https://megaup.net/26b2791222c295211dea50730642b87e/La.Odisea.2026.1080P-Dual-Lat.mkv",
+      "sid": 6,
+      "season": 0,
+      "episode": 0,
+      "lang": "latino - inglés"
+     },
+     {
+      "format": null,
+      "language": "Latino - Inglés",
+      "legacyLanguageLabel": "latino - inglés",
+      "medium": "download",
+      "provider": "utorrent",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "mediafire",
+      "size": null,
+      "subtitle": false,
+      "url": "magnet:?xt=urn:btih:3e957ffa41d06e9cddb7d5069a2dbf7991834d79&dn=La.Odisea.2026.1080P-Dual-Lat",
+      "sid": 6,
+      "season": 0,
+      "episode": 0,
+      "lang": "latino - inglés"
+     },
+     {
+      "format": null,
+      "language": "Latino - Inglés",
+      "legacyLanguageLabel": "latino - inglés",
+      "medium": "download",
+      "provider": "mediafire",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "mediafire",
+      "size": null,
+      "subtitle": false,
+      "url": "https://www.mediafire.com/file/y64u5vthsi1834l/LAOOOOOO.rar/file",
+      "sid": 6,
+      "season": 0,
+      "episode": 0,
+      "lang": "latino - inglés"
+     },
+     {
+      "format": null,
+      "language": "Latino - Ingles - Portugues",
+      "legacyLanguageLabel": "latino - ingles - portugues",
+      "medium": "download",
+      "provider": "lamovie",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "LaMovie",
+      "size": null,
+      "subtitle": false,
+      "url": "https://vimeos.net/d/oal7xdj7st0c",
+      "sid": 6,
+      "season": 0,
+      "episode": 0,
+      "lang": "latino - ingles - portugues"
+     }
+    ]
+   }
+  }
+ },
+ "player_episode": {
+  "url": "https://allcalidad.re/api/rest/player?post_id=77614&_any=1",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": {
+    "embeds": [
+     {
+      "lang": "latino - inglés",
+      "quality": "Dual 1080p",
+      "url": "https://vimeos.net/embed-q2lbfzwiz53m.html"
+     },
+     {
+      "lang": "latino - inglés",
+      "quality": "Dual 1080p",
+      "url": "https://videoapp.zip/e/tv/297491/1/1"
+     }
+    ],
+    "downloads": [
+     {
+      "format": null,
+      "language": "Latino - Inglés",
+      "legacyLanguageLabel": "latino - inglés",
+      "medium": "download",
+      "provider": "1fichier",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "1fichier",
+      "size": null,
+      "subtitle": false,
+      "url": "https://1fichier.com/?4fzemqjdzievru6ow8u8",
+      "sid": 6,
+      "season": 1,
+      "episode": 1,
+      "lang": "latino - inglés"
+     },
+     {
+      "format": null,
+      "language": "Latino - Inglés",
+      "legacyLanguageLabel": "latino - inglés",
+      "medium": "download",
+      "provider": "mediafire",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "mediafire",
+      "size": null,
+      "subtitle": false,
+      "url": "https://www.mediafire.com/file/tiodsri16x5nph7/PLC11.rar/file",
+      "sid": 6,
+      "season": 1,
+      "episode": 1,
+      "lang": "latino - inglés"
+     },
+     {
+      "format": null,
+      "language": "Latino - Inglés",
+      "legacyLanguageLabel": "latino - inglés",
+      "medium": "download",
+      "provider": "megaup",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "megaup",
+      "size": null,
+      "subtitle": false,
+      "url": "https://megaup.net/760b53015deb999c2049f9f3f38a10f9/Palacio.S01E01.2026.1080P-Dual-Lat.mkv",
+      "sid": 6,
+      "season": 1,
+      "episode": 1,
+      "lang": "latino - inglés"
+     },
+     {
+      "format": null,
+      "language": "Latino - Inglés",
+      "legacyLanguageLabel": "latino - inglés",
+      "medium": "download",
+      "provider": "lamovie",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "LaMovie",
+      "size": null,
+      "subtitle": false,
+      "url": "https://vimeos.net/d/q2lbfzwiz53m",
+      "sid": 6,
+      "season": 1,
+      "episode": 1,
+      "lang": "latino - inglés"
+     },
+     {
+      "format": null,
+      "language": "Latino",
+      "legacyLanguageLabel": "latino",
+      "medium": "download",
+      "provider": "utorrent",
+      "quality": "Dual 1080p",
+      "qualityLabel": "dual 1080p",
+      "resolution": null,
+      "server": "Utorrent",
+      "size": null,
+      "subtitle": false,
+      "url": "magnet:?xt=urn:btih:667719c393d5ebba34714f96755242e19b3a7603&dn=Palacio.S01E01.2026.1080P-Dual-Lat.mkv&xl=1529243163&tr=udp%3A%2F%2Ftracker.openbittorrent.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce&tr=wss%3A%2F%2Fwstracker.online&tr=http%3A%2F%2Fshare.camoe.cn%3A8080%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=http%3A%2F%2Ft.nyaatracker.com%2F%3A80announce&tr=udp%3A%2F%2Fthetracker.org%3A80%2Fannounce&tr=udp%3A%2F%2Fbt.xxx-tracker.com%3A2710%2Fannounce&tr=udp%3A%2F%2Ftracker.vanitycore.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.tfile.me%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.tiny-vps.com%3A6969%2Fannounce&tr=http%3A%2F%2Fretracker.telecom.by%3A80%2Fannounce&tr=http%3A%2F%2Ftracker.electro-torrent.pl%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.justseed.it%3A1337%2Fannounce&tr=udp%3A%2F%2Ftracker.leechers-paradise.org%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=http%3A%2F%2Fretracker.mgts.by%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.cypherpunks.ru%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.cyberia.is%3A6969%2Fannounce&tr=udp%3A%2F%2Fretracker.lanta-net.ru%3A2710%2Fannounce&tr=udp%3A%2F%2Ftracker.internetwarriors.net%3A1337%2Fannounce&tr=udp%3A%2F%2Ftracker.swateam.org.uk%3A2710%2Fannounce",
+      "sid": 6,
+      "season": 1,
+      "episode": 1,
+      "lang": "latino"
+     }
+    ]
+   }
+  }
+ },
+ "sliders": {
+  "url": "https://allcalidad.re/api/rest/sliders?type=movies&posts_per_page=3",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": [
+    {
+     "_id": 58978,
+     "title": "La Odisea (2026)",
+     "overview": "Odiseo, el legendario rey de Ítaca, emprende un largo y peligroso viaje de regreso a casa tras la guerra de Troya. A lo largo de su travesía, se ve obligado a enfrentarse a los caprichos de los dioses, a monstruos mitológicos y a pruebas que ponen a prueba su astucia y su humanidad hasta el límite.",
+     "slug": "la-odisea-2026",
+     "images": {
+      "poster": "/thumbs/56f61abc04a00975a2d035c36607559e_hd.webp",
+      "backdrop": "/backdrops/56f61abc04a00975a2d035c36607559e.webp",
+      "logo": "/logos/56f61abc04a00975a2d035c36607559e.webp"
+     },
+     "trailer": "AyIZ9tiiN8I",
+     "rating": "7.9",
+     "genres": [
+      25,
+      26,
+      109
+     ],
+     "quality": [
+      61856
+     ],
+     "years": [
+      78389
+     ],
+     "type": "movies",
+     "release_date": "2026-07-15",
+     "last_update": "2026-07-22 00:33:15",
+     "vote_count": "834",
+     "runtime": "172.0",
+     "original_title": "The Odyssey",
+     "gallery": "/r57L2UBLPKcHdZQYg8tagv9XqK2.jpg\n/tYuC9kUwqhpDQ3pv1kLMqyMF1Jw.jpg\n/n3D2Lmwomtbc4SZFO8hLtLL0b5q.jpg\n/m3Pom6pbD51bBv3syz8NMHda3fz.jpg\n/twiVn9oFXOVR0uoYgawyEBlnFu8.jpg\n/kGCOfQpITTI0rKzrVMRGOFteszf.jpg\n/tHXLfH9oHsB5Q5Pu5ijrs8w8sCt.jpg\n/9DB2F1gMf9lPjkErU5a2ty2FZ65.jpg\n/rsX8axAW9OShBvGHxaT17hF8eCs.jpg\n/sSIzzVhhLfgLKVBcAUv0X6cLYz9.jpg",
+     "tagline": "Desafía a los dioses."
+    },
+    {
+     "_id": 77258,
+     "title": "El corazón de la bestia (2026)",
+     "overview": "Tras un terrible accidente aéreo, el oficial de las Fuerzas Especiales James Belmont y su perro de combate, Odin, quedan varados en lo profundo de la naturaleza salvaje de Alaska. Juntos, se ven obligados a librar una brutal lucha por la supervivencia contra los elementos.",
+     "slug": "el-corazon-de-la-bestia-2026",
+     "images": {
+      "poster": "/thumbs/8ff4482dd4e42af11eda833c4e89a140_hd.webp",
+      "backdrop": "/backdrops/8ff4482dd4e42af11eda833c4e89a140.webp",
+      "logo": "/logos/8ff4482dd4e42af11eda833c4e89a140.webp"
+     },
+     "trailer": "UkMuGKqAux4",
+     "rating": "7.3",
+     "genres": [
+      25,
+      295
+     ],
+     "quality": [
+      61856
+     ],
+     "years": [
+      78389
+     ],
+     "type": "movies",
+     "release_date": "2026-09-19",
+     "last_update": "2026-11-07 23:49:16",
+     "vote_count": "449",
+     "runtime": "101.0",
+     "original_title": "Heart of the Beast",
+     "gallery": "/kpqsljPQtWqPKJBTAEtoXtQZ9Ko.jpg\n/1DeCHqgv7YlCjTF7oZ4xazNOSM6.jpg\n/cU3kqISPPWCSkrLXLMKT1UPyccJ.jpg\n/yE766yhgg98tKwTKd8CyNvAtmn6.jpg\n/ynjkULhYw2427E1Yrrh6GGgIvfZ.jpg\n/nATJytbF2sB8QP4nKQNBUIdZswC.jpg\n/briCzD66EoEBNGnbwV00N3LrDeA.jpg\n/iDEmqBQRNT0gWvLsRLblFB5NJS5.jpg\n/sYZ5m0xjmytwa1YNZeYGK5fye8B.jpg\n/jSVSNpMD6u1yCaddJRkh2rngYjH.jpg",
+     "tagline": "La supervivencia depende de su vínculo."
+    },
+    {
+     "_id": 77259,
+     "title": "Resident Evil: Noche cero (2026)",
+     "overview": "Un desafortunado mensajero, encargado de entregar un paquete a un hospital remoto, se ve atrapado en medio de un brote y debe luchar contra hordas de criaturas mutantes para sobrevivir.",
+     "slug": "resident-evil-noche-cero-2026",
+     "images": {
+      "poster": "/thumbs/746497dbadaac687c86a94ef01367af5_hd.webp",
+      "backdrop": "/backdrops/746497dbadaac687c86a94ef01367af5.webp",
+      "logo": "/logos/746497dbadaac687c86a94ef01367af5.webp"
+     },
+     "trailer": "mNd1gb19A-c",
+     "rating": "7.4",
+     "genres": [
+      25,
+      27,
+      447
+     ],
+     "quality": [
+      61856
+     ],
+     "years": [
+      78389
+     ],
+     "type": "movies",
+     "release_date": "2026-09-16",
+     "last_update": "2026-11-07 23:59:15",
+     "vote_count": "1695",
+     "runtime": "95.0",
+     "original_title": "Resident Evil",
+     "gallery": "/3icyRAqgakNcQn6aDVz9libFmBA.jpg\n/vqNSvCFknXObgqn7nOFrJVEeGht.jpg\n/8R79AZjX1Bt4219Ub3CrRMsPQsW.jpg\n/1CIaRYKf3zg2Xyce1CSfCMg2Vfw.jpg\n/wlPVfeP99fpTLkTRqlJakRN8d2F.jpg\n/3HXw2z4ZddDE1c1wWqrEFT4Bnsr.jpg\n/23HrXaTbLikrxsrEO8hawFOfuZ2.jpg\n/fQpxJXfOm0QSHj3eB8QDjOvYL3t.jpg\n/tOLGgDfKC2tCfANk6BgxW06yaQ1.jpg\n/wEV9iTPIoiLfTkftCsrI23krsQA.jpg",
+     "tagline": "Una nueva era de maldad."
+    }
+   ]
+  }
+ },
+ "tops": {
+  "url": "https://allcalidad.re/api/rest/tops?range=all&limit=3&post_type=movies,tvshows,animes",
+  "status": 200,
+  "body": {
+   "error": false,
+   "message": "",
+   "data": [
+    {
+     "_id": 63435,
+     "title": "Spider-Man: Un nuevo día (2026)",
+     "overview": "A medida qué Spider-Man está en la cima de su carrera protegiendo la ciudad de Nueva York, una serie de crímenes inusuales lo arrastran a una red de misterios más grande de lo que jamás haya enfrentado.",
+     "slug": "spider-man-un-nuevo-dia-2026",
+     "images": {
+      "poster": "/thumbs/7e45c27b773a3ac057c085d6bee64344_hd.webp",
+      "backdrop": "/backdrops/7e45c27b773a3ac057c085d6bee64344.webp",
+      "logo": "/logos/7e45c27b773a3ac057c085d6bee64344.webp"
+     },
+     "trailer": "P3uI5sLosKU",
+     "rating": "7.9",
+     "genres": [
+      25,
+      26,
+      27
+     ],
+     "quality": [
+      61856
+     ],
+     "years": [
+      78389
+     ],
+     "type": "movies",
+     "release_date": "2026-07-29",
+     "last_update": "2026-08-19 03:26:28",
+     "vote_count": "1885",
+     "runtime": "145.0",
+     "original_title": "Spider-Man: Brand New Day",
+     "gallery": "/vjMvFSmGUxEtqVdaZgvFee9XkZl.jpg\n/b0LviwKbDto7Qq0D4DzGoVHpF4C.jpg\n/sYsaVy047cfGTLMfcRihee3ShnM.jpg\n/7iwUUcKURMT7aKfCwMy6YnGtchD.jpg\n/lOGsRrIl1QuE6s7x2BIkidHpKGj.jpg\n/8bKQz53MOaym6MceShihpmP4mkA.jpg\n/5glivQffWJkRJttJ5g5LW14kmeC.jpg\n/xsczQwxDK9NdZ9ETd59GvogbyIZ.jpg\n/eLH38y1TXuH5iWY4qHMCMAutuu4.jpg\n/5cY4DgCWhABURo3Kedt5hBwhzxF.jpg",
+     "tagline": "Puede que el mundo se haya olvidado de Peter Parker, pero él no se ha olvidado de ellos."
+    },
+    {
+     "_id": 42284,
+     "title": "Avatar: Fuego y ceniza (2025)",
+     "overview": "Devastados por la guerra contra la RDA y la perdida de su hijo mayor, Jake Sully y Neytiri se enfrentan a una nueva amenaza en Pandora: el pueblo de la ceniza, una violenta tribu Na'vi ávida de poder liderada por los despiadados Varang.",
+     "slug": "avatar-fuego-y-ceniza-2025",
+     "images": {
+      "poster": "/thumbs/40dbe2dcc00ccc0f3d358eba9951c9d2_hd.webp",
+      "backdrop": "/backdrops/40dbe2dcc00ccc0f3d358eba9951c9d2.webp",
+      "logo": "/logos/40dbe2dcc00ccc0f3d358eba9951c9d2.webp"
+     },
+     "trailer": "Ma1x7ikpid8",
+     "rating": "7.4",
+     "genres": [
+      25,
+      27,
+      109
+     ],
+     "quality": [
+      61855,
+      61856
+     ],
+     "years": [
+      62146
+     ],
+     "type": "movies",
+     "release_date": "2025-12-17",
+     "last_update": "2025-12-27 03:30:08",
+     "vote_count": "674",
+     "runtime": "198.0",
+     "original_title": "Avatar: Fire and Ash",
+     "gallery": "/iN41Ccw4DctL8npfmYg1j5Tr1eb.jpg\n/9QW8bQ0BK4GjtpHPuZvH6cfcBDS.jpg\n/vm4H1DivjQoNIm0Vs6i3CTzFxQ0.jpg\n/pN3eaCl3sqwrerU8UNdp40F2mK0.jpg\n/jMj0HmnVU2pVEpr3gCNwld3z3cL.jpg\n/x3lDB2jEHnWciBz0W1tARG3gJs6.jpg\n/yK04ULHKzSv5bUesvtRcv7HQwaA.jpg\n/2yEYfxlr3RbyLzesDHmc6KJl1oE.jpg\n/ssDkCOqg6uSJH5o6TicNdWHnG3f.jpg\n/5vtWMBbOdCXJ5zXxmbSxNnco6ka.jpg",
+     "tagline": ""
+    },
+    {
+     "_id": 16263,
+     "title": "Mufasa: El rey león (2024)",
+     "overview": "Después de que una terrible inundación separa al joven león Mufasa de sus padres, otro cachorro de león llamado Taka le salva la vida. Mufasa y Taka crecen como hermanos",
+     "slug": "mufasa-el-rey-leon-2024",
+     "images": {
+      "poster": "/thumbs/aa634ed2db2ae83a044cf05e5710b561_hd.webp",
+      "backdrop": "/backdrops/aa634ed2db2ae83a044cf05e5710b561.webp",
+      "logo": "/logos/aa634ed2db2ae83a044cf05e5710b561.webp"
+     },
+     "trailer": "lMXh6vjiZrI",
+     "rating": "6.7",
+     "genres": [
+      25,
+      51,
+      52,
+      156
+     ],
+     "quality": [
+      61855,
+      61856
+     ],
+     "years": [
+      1241
+     ],
+     "type": "movies",
+     "release_date": "2024-12-18",
+     "last_update": "2024-12-21 06:31:39",
+     "vote_count": "56",
+     "runtime": "118.0",
+     "original_title": "Mufasa: The Lion King",
+     "gallery": "/hT2yA8oaKVjXHjPWlmy08fdPz9p.jpg\n/xuHLZ1vywmtBJZMbcLblANsMOpV.jpg\n/uFZP86U8TFPGcxE37kye63DDpwl.jpg\n/2FoUAD5ZO94Dwo1dboTYhHStBdX.jpg\n/q89lFydGR9OjWa7UPOqJWiGLjin.jpg\n/wWoxRf3ptchYeIzdpIsp9BAWUVw.jpg\n/yeODQRVDZvukM7hBMyCtt87ph3B.jpg\n/eerwEwLSvauCXPK1V4G83l9nPO7.jpg\n/oHPoF0Gzu8xwK4CtdXDaWdcuZxZ.jpg\n/c6nouvFYnmNO50WQDLcKMI3p0jA.jpg",
+     "tagline": "Huérfano, intruso, rey."
+    }
+   ]
+  }
+ },
+ "site_config_present": true,
+ "genres_block": "genres:{\"26\":{\"name\":\"Acci\\u00f3n\",\"slug\":\"accion\",\"tax\":\"genres\"},\"677\":{\"name\":\"Action &amp; Adventure\",\"slug\":\"action-adventure\",\"tax\":\"genres\"},\"51\":{\"name\":\"Animaci\\u00f3n\",\"slug\":\"animacion\",\"tax\":\"genres\"},\"25\":{\"name\":\"Aventura\",\"slug\":\"aventura\",\"tax\":\"genres\"},\"157\":{\"name\":\"B\\u00e9lica\",\"slug\":\"belica\",\"tax\":\"genres\"},\"27\":{\"name\":\"Ciencia ficci\\u00f3n\",\"slug\":\"ciencia-ficcion\",\"tax\":\"genres\"},\"216\":{\"name\":\"Comedia\",\"slug\":\"comedia\",\"tax\":\"genres\"},\"135\":{\"name\":\"Crimen\",\"slug\":\"crimen\",\"tax\":\"genres\"},\"4657\":{\"name\":\"Documental\",\"slug\":\"documental\",\"tax\":\"genres\"},\"156\":{\"name\":\"Drama\",\"slug\":\"drama\",\"tax\":\"genres\"},\"52\":{\"name\":\"Familia\",\"slug\":\"familia\",\"tax\":\"genres\"},\"109\":{\"name\":\"Fantas\\u00eda\",\"slug\":\"fantasia\",\"tax\":\"genres\"},\"429\":{\"name\":\"Historia\",\"slug\":\"historia\",\"tax\":\"genres\"},\"695\":{\"name\":\"Kids\",\"slug\":\"kids\",\"tax\":\"genres\"},\"273\":{\"name\":\"Misterio\",\"slug\":\"misterio\",\"tax\":\"genres\"},\"332\":{\"name\":\"M\\u00fasica\",\"slug\":\"musica\",\"tax\":\"genres\"},\"6357\":{\"name\":\"Pel\\u00edcula de TV\",\"slug\":\"pelicula-de-tv\",\"tax\":\"genres\"},\"11125\":{\"name\":\"Reality\",\"slug\":\"reality\",\"tax\":\"genres\"},\"239\":{\"name\":\"Romance\",\"slug\":\"romance\",\"tax\":\"genres\"},\"658\":{\"name\":\"Sci-Fi &amp; Fantasy\",\"slug\":\"sci-fi-fantasy\",\"tax\":\"genres\"},\"17921\":{\"name\":\"Soap\",\"slug\":\"soap\",\"tax\":\"genres\"},\"295\":{\"name\":\"Suspense\",\"slug\":\"suspense\",\"tax\":\"genres\"},\"447\":{\"name\":\"Terror\",\"slug\":\"terror\",\"tax\":\"genres\"},\"755\":{\"name\":\"War &amp; Politics\",\"slug\":\"war-politics\",\"tax\":\"genres\"},\"182\":{\"name\":\"Western\",\"slug\":\"western\",\"tax\":\"genres\"}},years:"
+}
