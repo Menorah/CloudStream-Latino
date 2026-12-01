@@ -10,6 +10,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -83,6 +84,43 @@ object PlaybackProbe {
                     val yearSection = sections.first { it.first == "Estrenos 2026" }
                     check(yearSection.second > 0) { "year section empty" }
 
+
+                    val apiHeaders = mapOf(
+                        "Accept" to "application/json, text/plain, */*",
+                        "Referer" to "https://allcalidad.re/",
+                        "user-agent" to ALLCALIDAD_UA,
+                    )
+                    val playerJson = app.get(
+                        "https://allcalidad.re/api/rest/player?post_id=58978&_any=1",
+                        headers = apiHeaders,
+                        timeout = 30L,
+                    ).text
+                    val embeds = AllCalidadApi.parsePlayer(playerJson)
+                    Log.i("CSPlaybackProbe", "diag embeds=${embeds.size} urls=${embeds.map { it.url }}")
+                    val vimeosUrl = embeds.firstOrNull { it.server.contains("vimeos") }?.url
+                    if (vimeosUrl != null) {
+                        val embedResponse = runCatching {
+                            app.get(
+                                vimeosUrl,
+                                headers = mapOf(
+                                    "user-agent" to ALLCALIDAD_UA,
+                                    "Referer" to "https://allcalidad.re/",
+                                ),
+                                timeout = 30L,
+                            )
+                        }
+                        val embedText = embedResponse.getOrNull()?.text.orEmpty()
+                        val unpacked = AllCalidadPacker.unpackAll(embedText)
+                        val parsedStreams = AllCalidadVimeosParser.parse(embedText, vimeosUrl)
+                        Log.i(
+                            "CSPlaybackProbe",
+                            "diag vimeos status=${embedResponse.getOrNull()?.code} bytes=${embedText.length} " +
+                                "hasEval=${embedText.contains("eval(function(p,a,c,k,e")} " +
+                                "unpacked=${unpacked.map { it.length }} streams=${parsedStreams.streams} " +
+                                "subs=${parsedStreams.subtitles.map { it.first }} " +
+                                "err=${embedResponse.exceptionOrNull()?.javaClass?.simpleName}",
+                        )
+                    }
                     val movieLinks = collectLinks(provider, movieLoad.dataUrl)
                     Log.i("CSPlaybackProbe", "movie links=${movieLinks.map { "${it.name}|${it.quality}" }}")
                     check(movieLinks.any { it.name.contains("Vimeos", true) }) { "no Vimeos link for movie" }

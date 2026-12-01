@@ -18,7 +18,7 @@ internal const val ALLCALIDAD_UA =
 internal object AllCalidadPacker {
     private val EVAL_START_REGEX = Regex("""eval\(\s*function\(p,a,c,k,e,[dr]\)\{""")
     private val PARAMS_REGEX = Regex(
-        """\}\(\s*'([^'\\]*(?:\\.[^'\\]*)*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'([^'\\]*(?:\\.[^'\\]*)*)'\.split\('\|'\)""",
+        """\}\(\s*'(.*?)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'(.*?)'\.split\('\|'\)""",
         RegexOption.DOT_MATCHES_ALL,
     )
     private val WORD_REGEX = Regex("""\b\w+\b""")
