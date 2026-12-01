@@ -1,0 +1,81 @@
+{
+  "error": false,
+  "message": "",
+  "data": {
+    "posts": [
+      {
+        "_id": 78469,
+        "title": "Ben 10: Ultimate Alien (2010)",
+        "overview": "Serie de dibujos animados sobre un superhéroe de 16 años llamado Ben Tennyson, quien lucha contra villanos usando el Ultimatrix, un aparato que lo transforma en diversos héroes alienígenas.",
+        "slug": "ben-10-ultimate-alien-2010",
+        "images": {
+          "poster": "/thumbs/f16805d9fc37f021a682d86ab3013bb7_hd.webp",
+          "backdrop": "/backdrops/f16805d9fc37f021a682d86ab3013bb7.webp",
+          "logo": "/logos/f16805d9fc37f021a682d86ab3013bb7.webp"
+        },
+        "trailer": "",
+        "rating": "8.2",
+        "genres": [
+          51,
+          658,
+          677,
+          695
+        ],
+        "quality": [
+          93123
+        ],
+        "years": [
+          7642
+        ],
+        "type": "tvshows",
+        "release_date": "2010-04-23",
+        "last_update": "2026-11-14 18:50:06",
+        "vote_count": "",
+        "runtime": "23.0",
+        "original_title": "Ben 10: Ultimate Alien",
+        "gallery": "/oGEF6kQLGsreSrUtcKg4F2p1Bqz.jpg\n/hKxGRAPFHEjNWNLM6yl2WoiXJiJ.jpg\n/7iD0WcrUF9KTjLqkxdStf8P9wio.jpg\n/vf8NSuUn4byqsduOVv0OPczzZNT.jpg\n/zQ6NRtZk74k0bRcrS7DK5RB3YlF.jpg\n/mwSvHboili81O7OEqu1RJebkhn1.jpg\n/ogrIbxTgnb4o2iwW53wLy9PGafi.jpg\n/GUqSR6NDqgdPQRhmo0fdUFT6Fw.jpg\n",
+        "tagline": ""
+      },
+      {
+        "_id": 78451,
+        "title": "Ben 10: Alien Force (2008)",
+        "overview": "Benn Tennyson tiene ahora 15 años y busca en convertirse otra vez en un líder Omnitrix y luchar contra la Highbreed que están destruyendo la Tierra.",
+        "slug": "ben-10-alien-force-2008",
+        "images": {
+          "poster": "/thumbs/4c9d1fbce4890fc2731b6a61262313b1_hd.webp",
+          "backdrop": "/backdrops/4c9d1fbce4890fc2731b6a61262313b1.webp",
+          "logo": "/logos/4c9d1fbce4890fc2731b6a61262313b1.webp"
+        },
+        "trailer": "xjewrso4pR4",
+        "rating": "8.3",
+        "genres": [
+          51,
+          658,
+          677
+        ],
+        "quality": [
+          93123
+        ],
+        "years": [
+          811
+        ],
+        "type": "tvshows",
+        "release_date": "2008-04-18",
+        "last_update": "2026-11-14 18:09:10",
+        "vote_count": "",
+        "runtime": "23.0",
+        "original_title": "Ben 10: Alien Force",
+        "gallery": "/dE28FZ6HKbsM8cJxlYk4WL0vuhU.jpg\n/3RB6hSf5Fy8yMaAP27c5Oty498P.jpg\n/gm6SDkSEdar6GOmIv7kwXQFYAv4.jpg\n/A9jKFayWuYmuAucMCLKV3CIkLkW.jpg\n/3NOaBDnUCTZ4sZ7r1FuxF0fZ8d1.jpg\n/gzw8eylNWWDCJDCrqaZ8KkY9jHL.jpg\n/5Ft2g1m7u0DNj6X7M1OxgQR4sgl.jpg\n/cEBGfQzZ2l1pDBuu03Ec7hOi3Vj.jpg\n/qvp6UXEGIvmYtW6qPiQp2AVjlqq.jpg\n/psO2i1K1S4MToT2Qh1OVi5U1AUi.jpg",
+        "tagline": ""
+      }
+    ],
+    "pagination": {
+      "current_page": 1,
+      "last_page": 597,
+      "per_page": 2,
+      "total": 1193,
+      "next_page_url": "https://allcalidad.re/api/rest/listing?page=2",
+      "prev_page_url": null
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "error": false,
+  "message": "",
+  "data": {
+    "posts": [
+      {
+        "_id": 5889,
+        "title": "El juego del miedo (2004)",
+        "overview": "Adam se despierta encadenado a un tubo oxidado dentro de una decrépita cámara subterránea. A su lado, hay otra persona encadenada, el Dr. Lawrence Gordon. Entre ellos hay un hombre muerto. Ninguno de los dos sabe por qué está allí, pero tienen un casette con instrucciones para que el Dr. Gordon mate a Adam en un plazo de ocho horas. Recordando una investigación de asesinato llevada a cabo por un detective llamado Tapp, Gordon descubre que él y Adam son victimas de un psicópata conocido como Jigsaw. Sólo disponen de unas horas para desenredar el complicado rompecabezas en el que están inmersos.",
+        "slug": "el-juego-del-miedo-2004",
+        "images": {
+          "poster": "/thumbs/38af86134b65d0f10fe33d30dd76442e_hd.webp",
+          "backdrop": "/backdrops/38af86134b65d0f10fe33d30dd76442e.webp",
+          "logo": "/logos/38af86134b65d0f10fe33d30dd76442e.webp"
+        },
+        "trailer": "0bHDblokwv0",
+        "rating": "7.4",
+        "genres": [
+          135,
+          273,
+          447
+        ],
+        "quality": [
+          61855,
+          61856
+        ],
+        "years": [
+          222
+        ],
+        "type": "movies",
+        "release_date": "2004-10-01",
+        "last_update": "2024-12-20 23:55:20",
+        "vote_count": "9227",
+        "runtime": "100.0",
+        "original_title": "Saw",
+        "gallery": "/ok4ot3YbfDYZcINXf91JUfq3maB.jpg\n/qtWjZgCmslPwjP4DFUcLBUj13GV.jpg\n/wkTEdiZFa8wmZsRUxunHKsrA9r9.jpg\n/hdQcJFEy1GSYzwVOE0VOOAAexs8.jpg\n/l6HHHyRz7YQ52TMhSVue7x9EvAc.jpg\n/smPN79LV9V5rCZaCXGZQr4kS8DV.jpg\n/lJlCRzKV7UL0jpOSRyvLMwcM265.jpg\n/rG1qdRKpC7pk7cXBKoO903I8Wbd.jpg\n/lQLzaIFVsZkDbaTMJHEnjETkYIR.jpg\n/2BDxmILCISWC0ElzUobGCytZkdF.jpg",
+        "tagline": ""
+      },
+      {
+        "_id": 5948,
+        "title": "El juego del miedo 3 (2006)",
+        "overview": "Nuevas y macabras aventuras del siniestro Jigsaw, el hombre que mueve los hilos de los espantosos juegos que han aterrorizado a la comunidad y desconcertado a la policía. Jigsaw, una vez más, ha conseguido escapar, esta vez con la ayuda de su nueva aprendiz, Amanda (Shawnee Smith). Mientras la policía local intenta localizarle, el Doctor Lynn Denlon (Bahar Soomekh) y Jeff (Angus Macfayden) no saben que están a punto de convertirse en los siguientes peones de este horrible juego.",
+        "slug": "el-juego-del-miedo-3-2006",
+        "images": {
+          "poster": "/thumbs/ca46c1b9512a7a8315fa3c5a946e8265_hd.webp",
+          "backdrop": "/backdrops/ca46c1b9512a7a8315fa3c5a946e8265.webp",
+          "logo": "/logos/ca46c1b9512a7a8315fa3c5a946e8265.webp"
+        },
+        "trailer": "zLLDDSknHaI",
+        "rating": "6.4",
+        "genres": [
+          135,
+          295,
+          447
+        ],
+        "quality": [
+          61855,
+          61856
+        ],
+        "years": [
+          246
+        ],
+        "type": "movies",
+        "release_date": "2006-10-26",
+        "last_update": "2024-12-20 23:56:18",
+        "vote_count": "4528",
+        "runtime": "107.0",
+        "original_title": "Saw III",
+        "gallery": "/qx8Pb3nVnHLBizI9792pbRN5nnm.jpg\n/kquJm3gXnMxKQyDTpoCrwWROzmI.jpg\n/7QpzvBxlyP2cVYFZQLa4HmxgN7N.jpg\n/lQUN1I1o0BqIjGuvS1AxYDaQSEh.jpg\n/z98BKTi8yEUa00EVi434XrX6FZQ.jpg\n/svWap5S6BU3DcRpJmEjhUJbxDtt.jpg\n/iTIeu4pjAUcnNwCOuatc84vgD3L.jpg\n/qhgnzYIJgh54ceGtg362CVz2sTL.jpg\n/wlbwgZtDrIY1Kpcfgjb4k5o4sHP.jpg\n/oGEdzDQ64AYvIXAefLMw3HHT1ok.jpg",
+        "tagline": ""
+      }
+    ],
+    "pagination": {
+      "current_page": 1,
+      "last_page": 804,
+      "per_page": 2,
+      "total": 1608,
+      "next_page_url": "https://allcalidad.re/api/rest/listing?page=2",
+      "prev_page_url": null
+    }
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "error": false,
+  "message": "",
+  "data": [
+    {
+      "_id": 63435,
+      "title": "Spider-Man: Un nuevo día (2026)",
+      "overview": "A medida qué Spider-Man está en la cima de su carrera protegiendo la ciudad de Nueva York, una serie de crímenes inusuales lo arrastran a una red de misterios más grande de lo que jamás haya enfrentado.",
+      "slug": "spider-man-un-nuevo-dia-2026",
+      "images": {
+        "poster": "/thumbs/7e45c27b773a3ac057c085d6bee64344_hd.webp",
+        "backdrop": "/backdrops/7e45c27b773a3ac057c085d6bee64344.webp",
+        "logo": "/logos/7e45c27b773a3ac057c085d6bee64344.webp"
+      },
+      "trailer": "P3uI5sLosKU",
+      "rating": "7.9",
+      "genres": [
+        25,
+        26,
+        27
+      ],
+      "quality": [
+        61856
+      ],
+      "years": [
+        78389
+      ],
+      "type": "movies",
+      "release_date": "2026-07-29",
+      "last_update": "2026-08-19 03:26:28",
+      "vote_count": "1885",
+      "runtime": "145.0",
+      "original_title": "Spider-Man: Brand New Day",
+      "gallery": "/vjMvFSmGUxEtqVdaZgvFee9XkZl.jpg\n/b0LviwKbDto7Qq0D4DzGoVHpF4C.jpg\n/sYsaVy047cfGTLMfcRihee3ShnM.jpg\n/7iwUUcKURMT7aKfCwMy6YnGtchD.jpg\n/lOGsRrIl1QuE6s7x2BIkidHpKGj.jpg\n/8bKQz53MOaym6MceShihpmP4mkA.jpg\n/5glivQffWJkRJttJ5g5LW14kmeC.jpg\n/xsczQwxDK9NdZ9ETd59GvogbyIZ.jpg\n/eLH38y1TXuH5iWY4qHMCMAutuu4.jpg\n/5cY4DgCWhABURo3Kedt5hBwhzxF.jpg",
+      "tagline": "Puede que el mundo se haya olvidado de Peter Parker, pero él no se ha olvidado de ellos."
+    },
+    {
+      "_id": 42284,
+      "title": "Avatar: Fuego y ceniza (2025)",
+      "overview": "Devastados por la guerra contra la RDA y la perdida de su hijo mayor, Jake Sully y Neytiri se enfrentan a una nueva amenaza en Pandora: el pueblo de la ceniza, una violenta tribu Na'vi ávida de poder liderada por los despiadados Varang.",
+      "slug": "avatar-fuego-y-ceniza-2025",
+      "images": {
+        "poster": "/thumbs/40dbe2dcc00ccc0f3d358eba9951c9d2_hd.webp",
+        "backdrop": "/backdrops/40dbe2dcc00ccc0f3d358eba9951c9d2.webp",
+        "logo": "/logos/40dbe2dcc00ccc0f3d358eba9951c9d2.webp"
+      },
+      "trailer": "Ma1x7ikpid8",
+      "rating": "7.4",
+      "genres": [
+        25,
+        27,
+        109
+      ],
+      "quality": [
+        61855,
+        61856
+      ],
+      "years": [
+        62146
+      ],
+      "type": "movies",
+      "release_date": "2025-12-17",
+      "last_update": "2025-12-27 03:30:08",
+      "vote_count": "674",
+      "runtime": "198.0",
+      "original_title": "Avatar: Fire and Ash",
+      "gallery": "/iN41Ccw4DctL8npfmYg1j5Tr1eb.jpg\n/9QW8bQ0BK4GjtpHPuZvH6cfcBDS.jpg\n/vm4H1DivjQoNIm0Vs6i3CTzFxQ0.jpg\n/pN3eaCl3sqwrerU8UNdp40F2mK0.jpg\n/jMj0HmnVU2pVEpr3gCNwld3z3cL.jpg\n/x3lDB2jEHnWciBz0W1tARG3gJs6.jpg\n/yK04ULHKzSv5bUesvtRcv7HQwaA.jpg\n/2yEYfxlr3RbyLzesDHmc6KJl1oE.jpg\n/ssDkCOqg6uSJH5o6TicNdWHnG3f.jpg\n/5vtWMBbOdCXJ5zXxmbSxNnco6ka.jpg",
+      "tagline": ""
+    },
+    {
+      "_id": 16263,
+      "title": "Mufasa: El rey león (2024)",
+      "overview": "Después de que una terrible inundación separa al joven león Mufasa de sus padres, otro cachorro de león llamado Taka le salva la vida. Mufasa y Taka crecen como hermanos",
+      "slug": "mufasa-el-rey-leon-2024",
+      "images": {
+        "poster": "/thumbs/aa634ed2db2ae83a044cf05e5710b561_hd.webp",
+        "backdrop": "/backdrops/aa634ed2db2ae83a044cf05e5710b561.webp",
+        "logo": "/logos/aa634ed2db2ae83a044cf05e5710b561.webp"
+      },
+      "trailer": "lMXh6vjiZrI",
+      "rating": "6.7",
+      "genres": [
+        25,
+        51,
+        52,
+        156
+      ],
+      "quality": [
+        61855,
+        61856
+      ],
+      "years": [
+        1241
+      ],
+      "type": "movies",
+      "release_date": "2024-12-18",
+      "last_update": "2024-12-21 06:31:39",
+      "vote_count": "56",
+      "runtime": "118.0",
+      "original_title": "Mufasa: The Lion King",
+      "gallery": "/hT2yA8oaKVjXHjPWlmy08fdPz9p.jpg\n/xuHLZ1vywmtBJZMbcLblANsMOpV.jpg\n/uFZP86U8TFPGcxE37kye63DDpwl.jpg\n/2FoUAD5ZO94Dwo1dboTYhHStBdX.jpg\n/q89lFydGR9OjWa7UPOqJWiGLjin.jpg\n/wWoxRf3ptchYeIzdpIsp9BAWUVw.jpg\n/yeODQRVDZvukM7hBMyCtt87ph3B.jpg\n/eerwEwLSvauCXPK1V4G83l9nPO7.jpg\n/oHPoF0Gzu8xwK4CtdXDaWdcuZxZ.jpg\n/c6nouvFYnmNO50WQDLcKMI3p0jA.jpg",
+      "tagline": "Huérfano, intruso, rey."
+    }
+  ]
+}

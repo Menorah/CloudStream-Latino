@@ -1,0 +1,36 @@
+{
+  "error": false,
+  "message": "",
+  "data": {
+    "_id": 58978,
+    "title": "La Odisea (2026)",
+    "overview": "Odiseo, el legendario rey de Ítaca, emprende un largo y peligroso viaje de regreso a casa tras la guerra de Troya. A lo largo de su travesía, se ve obligado a enfrentarse a los caprichos de los dioses, a monstruos mitológicos y a pruebas que ponen a prueba su astucia y su humanidad hasta el límite.",
+    "slug": "la-odisea-2026",
+    "images": {
+      "poster": "/thumbs/56f61abc04a00975a2d035c36607559e_hd.webp",
+      "backdrop": "/backdrops/56f61abc04a00975a2d035c36607559e.webp",
+      "logo": "/logos/56f61abc04a00975a2d035c36607559e.webp"
+    },
+    "trailer": "AyIZ9tiiN8I",
+    "rating": "7.9",
+    "genres": [
+      25,
+      26,
+      109
+    ],
+    "quality": [
+      61856
+    ],
+    "years": [
+      78389
+    ],
+    "type": "movies",
+    "release_date": "2026-07-15",
+    "last_update": "2026-07-22 00:33:15",
+    "vote_count": "834",
+    "runtime": "172.0",
+    "original_title": "The Odyssey",
+    "gallery": "/r57L2UBLPKcHdZQYg8tagv9XqK2.jpg\n/tYuC9kUwqhpDQ3pv1kLMqyMF1Jw.jpg\n/n3D2Lmwomtbc4SZFO8hLtLL0b5q.jpg\n/m3Pom6pbD51bBv3syz8NMHda3fz.jpg\n/twiVn9oFXOVR0uoYgawyEBlnFu8.jpg\n/kGCOfQpITTI0rKzrVMRGOFteszf.jpg\n/tHXLfH9oHsB5Q5Pu5ijrs8w8sCt.jpg\n/9DB2F1gMf9lPjkErU5a2ty2FZ65.jpg\n/rsX8axAW9OShBvGHxaT17hF8eCs.jpg\n/sSIzzVhhLfgLKVBcAUv0X6cLYz9.jpg",
+    "tagline": "Desafía a los dioses."
+  }
+}

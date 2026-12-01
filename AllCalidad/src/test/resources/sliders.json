@@ -1,0 +1,101 @@
+{
+  "error": false,
+  "message": "",
+  "data": [
+    {
+      "_id": 58978,
+      "title": "La Odisea (2026)",
+      "overview": "Odiseo, el legendario rey de Ítaca, emprende un largo y peligroso viaje de regreso a casa tras la guerra de Troya. A lo largo de su travesía, se ve obligado a enfrentarse a los caprichos de los dioses, a monstruos mitológicos y a pruebas que ponen a prueba su astucia y su humanidad hasta el límite.",
+      "slug": "la-odisea-2026",
+      "images": {
+        "poster": "/thumbs/56f61abc04a00975a2d035c36607559e_hd.webp",
+        "backdrop": "/backdrops/56f61abc04a00975a2d035c36607559e.webp",
+        "logo": "/logos/56f61abc04a00975a2d035c36607559e.webp"
+      },
+      "trailer": "AyIZ9tiiN8I",
+      "rating": "7.9",
+      "genres": [
+        25,
+        26,
+        109
+      ],
+      "quality": [
+        61856
+      ],
+      "years": [
+        78389
+      ],
+      "type": "movies",
+      "release_date": "2026-07-15",
+      "last_update": "2026-07-22 00:33:15",
+      "vote_count": "834",
+      "runtime": "172.0",
+      "original_title": "The Odyssey",
+      "gallery": "/r57L2UBLPKcHdZQYg8tagv9XqK2.jpg\n/tYuC9kUwqhpDQ3pv1kLMqyMF1Jw.jpg\n/n3D2Lmwomtbc4SZFO8hLtLL0b5q.jpg\n/m3Pom6pbD51bBv3syz8NMHda3fz.jpg\n/twiVn9oFXOVR0uoYgawyEBlnFu8.jpg\n/kGCOfQpITTI0rKzrVMRGOFteszf.jpg\n/tHXLfH9oHsB5Q5Pu5ijrs8w8sCt.jpg\n/9DB2F1gMf9lPjkErU5a2ty2FZ65.jpg\n/rsX8axAW9OShBvGHxaT17hF8eCs.jpg\n/sSIzzVhhLfgLKVBcAUv0X6cLYz9.jpg",
+      "tagline": "Desafía a los dioses."
+    },
+    {
+      "_id": 77258,
+      "title": "El corazón de la bestia (2026)",
+      "overview": "Tras un terrible accidente aéreo, el oficial de las Fuerzas Especiales James Belmont y su perro de combate, Odin, quedan varados en lo profundo de la naturaleza salvaje de Alaska. Juntos, se ven obligados a librar una brutal lucha por la supervivencia contra los elementos.",
+      "slug": "el-corazon-de-la-bestia-2026",
+      "images": {
+        "poster": "/thumbs/8ff4482dd4e42af11eda833c4e89a140_hd.webp",
+        "backdrop": "/backdrops/8ff4482dd4e42af11eda833c4e89a140.webp",
+        "logo": "/logos/8ff4482dd4e42af11eda833c4e89a140.webp"
+      },
+      "trailer": "UkMuGKqAux4",
+      "rating": "7.3",
+      "genres": [
+        25,
+        295
+      ],
+      "quality": [
+        61856
+      ],
+      "years": [
+        78389
+      ],
+      "type": "movies",
+      "release_date": "2026-09-19",
+      "last_update": "2026-11-07 23:49:16",
+      "vote_count": "449",
+      "runtime": "101.0",
+      "original_title": "Heart of the Beast",
+      "gallery": "/kpqsljPQtWqPKJBTAEtoXtQZ9Ko.jpg\n/1DeCHqgv7YlCjTF7oZ4xazNOSM6.jpg\n/cU3kqISPPWCSkrLXLMKT1UPyccJ.jpg\n/yE766yhgg98tKwTKd8CyNvAtmn6.jpg\n/ynjkULhYw2427E1Yrrh6GGgIvfZ.jpg\n/nATJytbF2sB8QP4nKQNBUIdZswC.jpg\n/briCzD66EoEBNGnbwV00N3LrDeA.jpg\n/iDEmqBQRNT0gWvLsRLblFB5NJS5.jpg\n/sYZ5m0xjmytwa1YNZeYGK5fye8B.jpg\n/jSVSNpMD6u1yCaddJRkh2rngYjH.jpg",
+      "tagline": "La supervivencia depende de su vínculo."
+    },
+    {
+      "_id": 77259,
+      "title": "Resident Evil: Noche cero (2026)",
+      "overview": "Un desafortunado mensajero, encargado de entregar un paquete a un hospital remoto, se ve atrapado en medio de un brote y debe luchar contra hordas de criaturas mutantes para sobrevivir.",
+      "slug": "resident-evil-noche-cero-2026",
+      "images": {
+        "poster": "/thumbs/746497dbadaac687c86a94ef01367af5_hd.webp",
+        "backdrop": "/backdrops/746497dbadaac687c86a94ef01367af5.webp",
+        "logo": "/logos/746497dbadaac687c86a94ef01367af5.webp"
+      },
+      "trailer": "mNd1gb19A-c",
+      "rating": "7.4",
+      "genres": [
+        25,
+        27,
+        447
+      ],
+      "quality": [
+        61856
+      ],
+      "years": [
+        78389
+      ],
+      "type": "movies",
+      "release_date": "2026-09-16",
+      "last_update": "2026-11-07 23:59:15",
+      "vote_count": "1695",
+      "runtime": "95.0",
+      "original_title": "Resident Evil",
+      "gallery": "/3icyRAqgakNcQn6aDVz9libFmBA.jpg\n/vqNSvCFknXObgqn7nOFrJVEeGht.jpg\n/8R79AZjX1Bt4219Ub3CrRMsPQsW.jpg\n/1CIaRYKf3zg2Xyce1CSfCMg2Vfw.jpg\n/wlPVfeP99fpTLkTRqlJakRN8d2F.jpg\n/3HXw2z4ZddDE1c1wWqrEFT4Bnsr.jpg\n/23HrXaTbLikrxsrEO8hawFOfuZ2.jpg\n/fQpxJXfOm0QSHj3eB8QDjOvYL3t.jpg\n/tOLGgDfKC2tCfANk6BgxW06yaQ1.jpg\n/wEV9iTPIoiLfTkftCsrI23krsQA.jpg",
+      "tagline": "Una nueva era de maldad."
+    }
+  ]
+}

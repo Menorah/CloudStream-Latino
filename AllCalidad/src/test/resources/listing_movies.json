@@ -1,0 +1,109 @@
+{
+  "error": false,
+  "message": "",
+  "data": {
+    "posts": [
+      {
+        "_id": 78575,
+        "title": "Recetas del alma (2008)",
+        "overview": "Abandonada inesperadamente por su novio, una joven norteamericana llamada Abby (Brittany Murphy) se encuentra de repente sola y sin saber qué hacer en la ciudad de Tokyo.",
+        "slug": "recetas-del-alma-2008",
+        "images": {
+          "poster": "/thumbs/3a0a92a3572e8c0b7088ea134dd6af3f_hd.webp",
+          "backdrop": "/backdrops/3a0a92a3572e8c0b7088ea134dd6af3f.webp",
+          "logo": "/logos/3a0a92a3572e8c0b7088ea134dd6af3f.webp"
+        },
+        "trailer": "",
+        "rating": "6.6",
+        "genres": [
+          156,
+          216,
+          239
+        ],
+        "quality": [
+          61856,
+          61858
+        ],
+        "years": [
+          811
+        ],
+        "type": "movies",
+        "release_date": "2008-02-08",
+        "last_update": "2026-11-15 04:50:48",
+        "vote_count": "390",
+        "runtime": "102.0",
+        "original_title": "The Ramen Girl",
+        "gallery": "/21mAnWSUYLAIJpmqUd1QgzblpcM.jpg\n/1n7cFY3SljYHpe9oa0OfuYxYmAk.jpg\n/gxTkft9YHzMOrnf1HhRkkMoiIwi.jpg\n/3FJDWPsbXFxEZQujgBr2ZUWoelW.jpg\n/Ahisx0A8De8lBXu31SIZRO9SHiI.jpg\n",
+        "tagline": ""
+      },
+      {
+        "_id": 78573,
+        "title": "El Dictador (2012)",
+        "overview": "El Almirante Haffaz Aladeen (Baron Cohen), un dictador antioccidental, arriesga su vida con tal de evitar el establecimiento de la democracia en Wadiya, un país norafricano con recursos petrolíferos. Su más fiel consejero es su tío Tamir (Ben Kingsley), Jefe de la Policía Secreta, Jefe de Seguridad y Proveedor de Mujeres. Por desgracia para Aladeen y sus consejeros, Occidente ha empezado a inmiscuirse en los asuntos de Wadiya, país que ha sido sancionado varias veces por las Naciones Unidas en la última década. Tras sufrir un atentado que le cuesta la vida a uno de sus consejeros, Tamir convence a Aladeen para que vaya a Nueva York a solucionar la cuestión en la ONU",
+        "slug": "el-dictador-2012",
+        "images": {
+          "poster": "/thumbs/1145e5efb9dbf2e86c05bbad7cbca67e_hd.webp",
+          "backdrop": "/backdrops/1145e5efb9dbf2e86c05bbad7cbca67e.webp",
+          "logo": "/logos/1145e5efb9dbf2e86c05bbad7cbca67e.webp"
+        },
+        "trailer": "cYplvwBvGA4",
+        "rating": "6.3",
+        "genres": [
+          216
+        ],
+        "quality": [
+          61856
+        ],
+        "years": [
+          1151
+        ],
+        "type": "movies",
+        "release_date": "2012-05-15",
+        "last_update": "2026-11-15 02:57:37",
+        "vote_count": "6737",
+        "runtime": "83.0",
+        "original_title": "The Dictator",
+        "gallery": "/jWq20KNbg5txb28tLxJl0yLYuxp.jpg\n/wDx8lSt6JpLfQ9uFQ7I9cHpluIs.jpg\n/wGXnUgT8RtFZJM4NnzVOfaR6dJw.jpg\n/eIYaphKm1jEqj9fQEw36KfwsBNO.jpg\n/cL6SMtPWkooZ4t6v3lj3kN7NYcv.jpg\n/s5X9AHtyI45nNtid9lwRPI0YSYT.jpg\n/qDnErgNyDmBW5FhlUrHEFCqrSLG.jpg\n/gfao348tXkKVe3gpHBY8t7qiyvp.jpg\n/26iPtwo1UCK2UZW5hkVh5wckYLW.jpg\n/33SjqUlmmWH3LrUpX7IrxlGgRs1.jpg",
+        "tagline": ""
+      },
+      {
+        "_id": 78572,
+        "title": "My Cherie Amour (2025)",
+        "overview": "Aún no hemos añadido una sinopsis para este título. <br />¡Gracias por tu paciencia! Estamos trabajando para agregarla pronto.",
+        "slug": "my-cherie-amour-2025",
+        "images": {
+          "poster": "/thumbs/1969b50848fafc38bd805dd4624e9bf2_hd.webp",
+          "backdrop": "/backdrops/1969b50848fafc38bd805dd4624e9bf2.webp",
+          "logo": "/logos/1969b50848fafc38bd805dd4624e9bf2.webp"
+        },
+        "trailer": "",
+        "rating": "0.0",
+        "genres": [
+          295
+        ],
+        "quality": [
+          61863
+        ],
+        "years": [
+          62146
+        ],
+        "type": "movies",
+        "release_date": "2025-12-05",
+        "last_update": "2026-11-14 22:34:36",
+        "vote_count": "0",
+        "runtime": "0.0",
+        "original_title": "My Cherie Amour",
+        "gallery": "",
+        "tagline": ""
+      }
+    ],
+    "pagination": {
+      "current_page": 1,
+      "last_page": 3119,
+      "per_page": 3,
+      "total": 9356,
+      "next_page_url": "https://allcalidad.re/api/rest/listing?page=2",
+      "prev_page_url": null
+    }
+  }
+}

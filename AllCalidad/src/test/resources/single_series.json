@@ -1,0 +1,35 @@
+{
+  "error": false,
+  "message": "",
+  "data": {
+    "_id": 77612,
+    "title": "Palacio (2026)",
+    "overview": "Noviembre de 1985: el M-19 se toma el Palacio de Justicia en Bogotá, desatando una jornada de violencia que cambiará a Colombia para siempre. Entre el fuego cruzado, rehenes desesperados, un ejército implacable y una guerrilla dispuesta a perderlo todo, la nación presencia por primera vez la guerra destrozando el corazón de la ciudad. Las consecuencias de la toma dejarán una huella indeleble en los sobrevivientes y en las familias que buscarán justicia durante décadas. A las 27 horas de horror le seguirán 40 años de preguntas sin resolver.",
+    "slug": "palacio-2026",
+    "images": {
+      "poster": "/thumbs/b45f9cda90ab600a4b7307934fedde1b_hd.webp",
+      "backdrop": "/backdrops/b45f9cda90ab600a4b7307934fedde1b.webp",
+      "logo": "/logos/b45f9cda90ab600a4b7307934fedde1b.webp"
+    },
+    "trailer": "",
+    "rating": "8.0",
+    "genres": [
+      135,
+      156
+    ],
+    "quality": [
+      61856
+    ],
+    "years": [
+      78389
+    ],
+    "type": "tvshows",
+    "release_date": "2026-11-06",
+    "last_update": "2026-11-11 23:39:05",
+    "vote_count": "",
+    "runtime": "0.0",
+    "original_title": "Palacio",
+    "gallery": "/4GTqXYOKpd1BbDsSJoYyiM8dUv8.jpg\n",
+    "tagline": ""
+  }
+}
