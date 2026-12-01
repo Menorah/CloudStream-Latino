@@ -197,7 +197,7 @@ del tema viaja dentro de `window.siteConfig` en el HTML de `/home/` (`apiUrl`, `
 | `GET /api/rest/episodes` | `post_id` | lista completa de episodios (`season_number`, `episode_number`, `runtime`, `still_path`, `vote_average`); ignora `season` y no pagina |
 | `GET /api/rest/tops` | `range`, `limit`, `post_type` | lista plana de tarjetas |
 | `GET /api/rest/sliders` | `type`, `posts_per_page` | tarjetas del carrusel de portada |
-| `GET /api/rest/player` | `post_id`, `_any=1` (**obligatorio**) | `data.embeds[]{lang,quality,url}` + `data.downloads[]` |
+| `GET /api/rest/player` | `post_id`, `_any=1` (**obligatorio**) | `data.embeds[]{lang,quality,url}` + `data.downloads[]`, o bien `data` como **lista plana** `[{lang,quality,url}]` (el sitio alterna entre ambas formas) |
 
 Detalles del sitio que condicionaron el diseño:
 
@@ -212,7 +212,12 @@ Detalles del sitio que condicionaron el diseño:
 - Cada post expone `data.rating` y `runtime` como **cadenas** (`"7.9"`, `"172.0"`), el título
   trae el año entre paréntesis (`"La Odisea (2026)"`) y `trailer` es la clave de YouTube.
 
-Reproductores (los dos únicos que publica la API en `embeds[]`):
+> **Forma de la respuesta (verificado 2026-12):** `data` llega unas veces como objeto
+> (`{embeds:[…], downloads:[…]}`) y otras como lista plana de embeds. El parser acepta ambas;
+> cuando solo se entendía la forma de objeto, la extensión se quedaba con el respaldo HTML
+> (un único `<iframe>` de Vimeos) y el usuario veía un solo servidor.
+
+Reproductores que publica la API en `embeds[]`:
 
 - `vimeos.net/embed-<id>.html`: HTML con `eval(function(p,a,c,k,e,d){…})` (Dean Edwards).
   Se desempaqueta con un unpacker propio de radix 2..62 y se extrae el master HLS
@@ -223,6 +228,9 @@ Reproductores (los dos únicos que publica la API en `embeds[]`):
 - `videoapp.zip/e/movie/<tmdb>` y `/e/tv/<show>/<temp>/<ep>`: la página devuelve un `<iframe>`
   hacia `vimeos.net` con un token `cf=<JWT>` que **solo es válido dentro del iframe** (fuera de
   él el player responde vacío); se elimina ese parámetro y se resuelve con el extractor Vimeos.
+- `voe.sx/e/<id>`: se resuelve con el extractor `Voe` nativo de CloudStream (descifra el
+  `script[type=application/json]` y devuelve HLS + MP4). Algunas copias devuelven `404` desde el
+  propio Voe (copia retirada); en ese caso no se anuncia el servidor y se conservan los demás.
 - `player.servers` del tema también anuncia `1fichier`, `mega`, `mediafire` (requiere contraseña
   `cc`): son descargas DDL, no se registran como enlaces reproducibles.
 
