@@ -175,7 +175,8 @@ object PlaybackProbe {
             Log.e("CSPlaybackProbe", "$prefix initializer=${t.exception?.javaClass?.name}: ${t.exception?.message}")
             t.exception?.stackTrace?.take(8)?.forEach { Log.e("CSPlaybackProbe", "$prefix at $it") }
         }
-        Log.e("CSPlaybackProbe", "$prefix stack=${Log.getStackTraceString(t).take(1200).replace('\n', " | ")}")
+        val stack = Log.getStackTraceString(t).take(1500).replace("\n", " | ")
+        Log.e("CSPlaybackProbe", prefix + " stack=" + stack)
     }
 
     private suspend fun collectLinks(
