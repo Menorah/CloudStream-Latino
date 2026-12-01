@@ -125,7 +125,7 @@ jobs:
           import traceback, urllib.request
           icons_dir = pathlib.Path('output/icons')
           icons_dir.mkdir(parents=True, exist_ok=True)
-          beta_icon_prefix = 'https://github.com/Menorah/Cloudy-Latino/releases/download/beta/icons/'
+          beta_icon_prefix = 'https://github.com/Menorah/Cloudy-Latino/releases/download/beta/'
           main_icon_prefix = 'https://raw.githubusercontent.com/Menorah/Cloudy-Latino/main/assets/icons/'
           print('prep: plugins=' + str(len(plugins)) + ' iconos_dir=' + str(icons_dir))
 
