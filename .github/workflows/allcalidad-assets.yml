@@ -1,0 +1,102 @@
+name: Material AllCalidad
+# Descarga el ZIP compartido por el usuario (tmpfiles.org) y el logo oficial del sitio,
+# filtra el texto útil (html/js/css/json) y lo publica en la rama para poder analizarlo.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['arena/**']
+    paths: ['.github/workflows/allcalidad-assets.yml']
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Descargar ZIP y logo
+        shell: bash
+        run: |
+          set -uo pipefail
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          rm -rf /tmp/site /tmp/site.zip
+          for url in \
+            "https://tmpfiles.org/dl/wxA4ulwvVXdx/allcalidad.re.zip" \
+            "https://tmpfiles.org/wxA4ulwvVXdx/allcalidad.re.zip" \
+            "https://tmpfiles.org/download/wxA4ulwvVXdx/allcalidad.re.zip"; do
+            echo "== probando $url"
+            if curl -fL --retry 2 --max-time 240 -A "$UA" -e "https://tmpfiles.org/" -o /tmp/site.zip "$url"; then
+              echo "descargado desde $url"
+              break
+            fi
+          done
+          if [ ! -s /tmp/site.zip ]; then
+            echo "::error::No se pudo descargar el ZIP de tmpfiles.org"
+            curl -sSL -A "$UA" -e "https://tmpfiles.org/" "https://tmpfiles.org/wxA4ulwvVXdx/allcalidad.re.zip" | head -c 600
+            exit 1
+          fi
+          ls -la /tmp/site.zip
+          file /tmp/site.zip || true
+          head -c 200 /tmp/site.zip | xxd | head -3 || true
+          python3 - <<'PY'
+          import pathlib, zipfile
+          archive = pathlib.Path('/tmp/site.zip')
+          target = pathlib.Path('/tmp/site')
+          target.mkdir(parents=True, exist_ok=True)
+          try:
+              with zipfile.ZipFile(archive) as zf:
+                  names = zf.namelist()
+                  print(f'::notice::ZIP con {len(names)} entradas')
+                  zf.extractall(target)
+                  for name in names[:40]:
+                      print('  entrada:', name)
+          except zipfile.BadZipFile:
+              print('::error::El archivo no es un ZIP válido')
+              print(archive.read_bytes()[:300])
+              raise SystemExit(1)
+          PY
+      - name: Filtrar texto y publicar
+        shell: bash
+        run: |
+          set -uo pipefail
+          python3 - <<'PY'
+          import json, pathlib, shutil
+          source = pathlib.Path('/tmp/site')
+          dest = pathlib.Path('AllCalidad/probe/site')
+          shutil.rmtree(dest, ignore_errors=True)
+          dest.mkdir(parents=True, exist_ok=True)
+          allowed = {'.html', '.htm', '.js', '.css', '.json', '.txt', '.xml', '.map', '.svg'}
+          budget = 12 * 1024 * 1024
+          used = 0
+          manifest = []
+          files = sorted((p for p in source.rglob('*') if p.is_file()), key=lambda p: str(p))
+          for path in files:
+              rel = path.relative_to(source)
+              size = path.stat().st_size
+              manifest.append({'path': str(rel), 'size': size, 'ext': path.suffix.lower()})
+              if path.suffix.lower() not in allowed:
+                  continue
+              if used + size > budget:
+                  continue
+              out = dest / rel
+              out.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(path, out)
+              used += size
+          (dest / '_manifest.json').write_text(json.dumps(manifest, indent=1, ensure_ascii=False))
+          print(f'::notice::{len(manifest)} archivos en el ZIP, {used} variables copiadas')
+          for ext in sorted({m['ext'] for m in manifest if m['ext']}):
+              subset = [m for m in manifest if m['ext'] == ext]
+              print(f'  {ext or "(sin ext)"}: {len(subset)} archivos, {sum(m["size"] for m in subset)} bytes')
+          PY
+          curl -fL --retry 3 --max-time 60 -A "Mozilla/5.0" -o AllCalidad/probe/logo_4.original "https://allcalidad.re/logo_4.png" || echo "no se pudo bajar el logo"
+          file AllCalidad/probe/logo_4.original || true
+          ls -la AllCalidad/probe | head -20
+      - name: Confirmar en la rama
+        shell: bash
+        run: |
+          git config user.name "Cloudy Probe"
+          git config user.email "probe@users.noreply.github.com"
+          git add AllCalidad/probe
+          git commit -m "Add allcalidad.re site snapshot and official logo" || exit 0
+          git pull --rebase origin "$GITHUB_REF_NAME" || true
+          git push origin "HEAD:$GITHUB_REF_NAME"
