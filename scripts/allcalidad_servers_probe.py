@@ -158,6 +158,16 @@ def main() -> int:
         print("servidores en el HTML:", page_servers(page))
         for embed in embeds:
             print("  embed:", json.dumps(embed_status(embed), ensure_ascii=False)[:600])
+    print("\n===== salud de voe.sx")
+    for probe_url in ("https://voe.sx/", "https://voe.sx/e/h9kazyyrnncp"):
+        try:
+            status, html = fetch(probe_url)
+            print(
+                f"  {probe_url}: http={status} bytes={len(html)} title="
+                + json.dumps(re.findall(r"<title>([^<]{0,80})</title>", html)[:1], ensure_ascii=False),
+            )
+        except Exception as error:  # noqa: BLE001
+            print(f"  {probe_url}: error={error}")
     return 0
 
 
