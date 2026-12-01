@@ -1,6 +1,5 @@
 package com.menorah.allcalidad
 
-import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -41,7 +40,7 @@ class AllCalidadEmbedPagesTest {
         assertEquals(listOf("English", "Spanish"), parsed.subtitles.map { it.first })
         assertTrue(parsed.subtitles.all { it.second.startsWith("https://s1.vimeos.net/vtt/") })
         assertFalse(parsed.subtitles.any { it.second.contains("empty.srt") })
-        assertEquals(ExtractorLinkType.M3U8, streamTypeOf(stream))
+        assertTrue(isHlsUrl(stream))
     }
 
     @Test
@@ -82,7 +81,7 @@ class AllCalidadEmbedPagesTest {
         val parsed = AllCalidadVimeosParser.parse(html, "https://goodstream.one/e/abc")
         assertEquals(1, parsed.streams.size)
         assertEquals("https://cdn.goodstream.one/v/abc/master.mp4?token=1", parsed.streams.first())
-        assertEquals(ExtractorLinkType.VIDEO, streamTypeOf(parsed.streams.first()))
+        assertFalse(isHlsUrl(parsed.streams.first()))
         assertEquals(listOf("Spanish"), parsed.subtitles.map { it.first })
         assertNotNull(AllCalidadApi.formatSubtitleLabel(parsed.subtitles.first().first))
     }

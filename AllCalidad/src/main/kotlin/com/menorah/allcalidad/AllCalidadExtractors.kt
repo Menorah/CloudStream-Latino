@@ -186,8 +186,11 @@ internal object AllCalidadVimeosParser {
     }
 }
 
+/** `true` cuando el enlace es un playlist HLS (`.m3u8`); si no, se trata como vídeo directo. */
+internal fun isHlsUrl(url: String): Boolean = url.contains(".m3u8", ignoreCase = true)
+
 internal fun streamTypeOf(url: String): ExtractorLinkType =
-    if (url.contains(".m3u8", ignoreCase = true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+    if (isHlsUrl(url)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
 
 internal fun qualityValueFor(label: String?): Int {
     val low = label?.lowercase().orEmpty()
