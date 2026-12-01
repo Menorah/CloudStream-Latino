@@ -1,6 +1,7 @@
 name: Material AllCalidad
-# Descarga el ZIP compartido por el usuario (tmpfiles.org) y el logo oficial del sitio,
-# filtra el texto útil (html/js/css/json) y lo publica en la rama para poder analizarlo.
+# Descarga el ZIP compartido por el usuario en tmpfiles.org (siguiendo el enlace real de
+# descarga de la página), lo descomprime, filtra el texto útil (html/js/css/json) y lo
+# publica en la rama. También guarda el logo oficial del sitio.
 on:
   workflow_dispatch:
   push:
@@ -11,83 +12,73 @@ permissions:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Descargar ZIP y logo
+      - name: Descargar y descomprimir el ZIP
         shell: bash
         run: |
           set -uo pipefail
-          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
           mkdir -p AllCalidad/probe
-          rm -rf /tmp/site /tmp/site.zip
-          ok=""
-          for url in \
-            "https://tmpfiles.org/dl/wxA4ulwvVXdx/allcalidad.re.zip" \
-            "https://tmpfiles.org/wxA4ulwvVXdx/allcalidad.re.zip" \
-            "https://tmpfiles.org/download/wxA4ulwvVXdx/allcalidad.re.zip" \
-            "https://tmpfiles.org/dl/wxA4ulwvVXdx/allcalidad.re.zip?download=1"; do
-            echo "== probando $url"
-            rm -f /tmp/candidate.bin
-            if curl -fL --retry 2 --max-time 300 -A "$UA" -e "https://tmpfiles.org/" -o /tmp/candidate.bin "$url"; then
-              size=$(stat -c%s /tmp/candidate.bin)
-              magic=$(head -c 4 /tmp/candidate.bin | xxd -p)
-              echo "  tamaño=$size magic=$magic"
-              if [ "$magic" = "504b0304" ] || [ "$magic" = "504b0506" ]; then
-                cp /tmp/candidate.bin /tmp/site.zip
-                ok="$url"
-                break
-              fi
-              head -c 4000 /tmp/candidate.bin > "AllCalidad/probe/response-$(echo "$url" | md5sum | cut -c1-8).bin"
-            fi
-          done
-          if [ -z "$ok" ]; then
-            echo "::error::tmpfiles.org no entregó un ZIP válido; revisar AllCalidad/probe/response-*.bin"
-            for f in AllCalidad/probe/response-*.bin; do
-              [ -f "$f" ] || continue
-              snippet=$(python3 -c "import sys,re;d=open(sys.argv[1],'rb').read()[:600];print(re.sub(r'\\s+',' ',d.decode('utf-8','replace')))" "$f" | sed -e 's/%/%25/g')
-              echo "::warning::$f -> $snippet"
-              echo "--- $f"; head -c 1200 "$f"; echo
-            done
-            curl -sS -D - -o /dev/null -A "$UA" -e "https://tmpfiles.org/" "https://tmpfiles.org/wxA4ulwvVXdx/allcalidad.re.zip" | head -20 || true
-            echo "::warning::Se continúa para publicar las respuestas y analizarlas"
-          fi
-          echo "::notice::ZIP descargado desde $ok"
-          ls -la /tmp/site.zip
-          python3 - <<'PYZIP'
-          import pathlib, zipfile
-          archive = pathlib.Path('/tmp/site.zip')
-          target = pathlib.Path('/tmp/site')
+          python3 - <<'PYDOWNLOAD'
+          import pathlib, re, shutil, urllib.request, zipfile
+
+          UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          page_url = "https://tmpfiles.org/wxA4ulwvVXdx/allcalidad.re.zip"
+
+          def fetch(url: str, timeout: int = 180) -> bytes:
+              request = urllib.request.Request(url, headers={"User-Agent": UA, "Referer": "https://tmpfiles.org/"})
+              with urllib.request.urlopen(request, timeout=timeout) as response:
+                  return response.read()
+
+          page = fetch(page_url).decode("utf-8", "replace")
+          pathlib.Path("AllCalidad/probe/tmpfiles-page.html").write_text(page)
+          match = re.search(r'href="(https://tmpfiles\.org/dl/[^"]+\.zip)"', page)
+          if not match:
+              match = re.search(r'(https://tmpfiles\.org/dl/[0-9A-Za-z._/-]+)', page)
+          if not match:
+              print("::error::No se encontró el enlace de descarga en la página de tmpfiles")
+              raise SystemExit(1)
+          download_url = match.group(1)
+          print(f"::notice::descarga: {download_url}")
+          payload = fetch(download_url, timeout=600)
+          print(f"::notice::bytes descargados: {len(payload)}")
+          if payload[:2] != b"PK":
+              pathlib.Path("AllCalidad/probe/download-error.bin").write_bytes(payload[:8000])
+              print("::error::La descarga no es un ZIP")
+              raise SystemExit(1)
+          archive = pathlib.Path("/tmp/site.zip")
+          archive.write_bytes(payload)
+          target = pathlib.Path("/tmp/site")
+          shutil.rmtree(target, ignore_errors=True)
           target.mkdir(parents=True, exist_ok=True)
           with zipfile.ZipFile(archive) as zf:
               names = zf.namelist()
-              print(f'::notice::ZIP con {len(names)} entradas')
               zf.extractall(target)
-              for name in names[:60]:
-                  print('  entrada:', name)
-          PYZIP
-      - name: Filtrar texto y publicar
+          print(f"::notice::ZIP con {len(names)} entradas")
+          for name in names[:60]:
+              print("  entrada:", name)
+          PYDOWNLOAD
+      - name: Filtrar texto y guardar logo
         shell: bash
         run: |
           set -uo pipefail
-          python3 - <<'PY'
+          python3 - <<'PYFILTER'
           import json, pathlib, shutil
-          source = pathlib.Path('/tmp/site')
-          dest = pathlib.Path('AllCalidad/probe/site')
-          if not source.is_dir():
-              print('::warning::No hay sitio extraído; solo se publican las respuestas de tmpfiles')
-              raise SystemExit(0)
+
+          source = pathlib.Path("/tmp/site")
+          dest = pathlib.Path("AllCalidad/probe/site")
           shutil.rmtree(dest, ignore_errors=True)
           dest.mkdir(parents=True, exist_ok=True)
-          allowed = {'.html', '.htm', '.js', '.css', '.json', '.txt', '.xml', '.map', '.svg'}
-          budget = 12 * 1024 * 1024
+          allowed = {".html", ".htm", ".js", ".css", ".json", ".txt", ".xml", ".map", ".svg"}
+          budget = 14 * 1024 * 1024
           used = 0
           manifest = []
-          files = sorted((p for p in source.rglob('*') if p.is_file()), key=lambda p: str(p))
+          files = sorted((p for p in source.rglob("*") if p.is_file()), key=lambda p: str(p))
           for path in files:
               rel = path.relative_to(source)
               size = path.stat().st_size
-              manifest.append({'path': str(rel), 'size': size, 'ext': path.suffix.lower()})
+              manifest.append({"path": str(rel), "size": size, "ext": path.suffix.lower()})
               if path.suffix.lower() not in allowed:
                   continue
               if used + size > budget:
@@ -96,15 +87,15 @@ jobs:
               out.parent.mkdir(parents=True, exist_ok=True)
               shutil.copy2(path, out)
               used += size
-          (dest / '_manifest.json').write_text(json.dumps(manifest, indent=1, ensure_ascii=False))
-          print(f'::notice::{len(manifest)} archivos en el ZIP, {used} variables copiadas')
-          for ext in sorted({m['ext'] for m in manifest if m['ext']}):
-              subset = [m for m in manifest if m['ext'] == ext]
-              print(f'  {ext or "(sin ext)"}: {len(subset)} archivos, {sum(m["size"] for m in subset)} bytes')
-          PY
+          (dest / "_manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False))
+          print(f"::notice::{len(manifest)} archivos en el ZIP, {used} bytes de texto copiados")
+          for ext in sorted({m["ext"] for m in manifest if m["ext"]}):
+              subset = [m for m in manifest if m["ext"] == ext]
+              print(f"  {ext}: {len(subset)} archivos, {sum(m['size'] for m in subset)} bytes")
+          PYFILTER
           curl -fL --retry 3 --max-time 60 -A "Mozilla/5.0" -o AllCalidad/probe/logo_4.original "https://allcalidad.re/logo_4.png" || echo "no se pudo bajar el logo"
           file AllCalidad/probe/logo_4.original || true
-          ls -la AllCalidad/probe | head -20
+          du -sh AllCalidad/probe/site
       - name: Confirmar en la rama
         if: always()
         shell: bash
