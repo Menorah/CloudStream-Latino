@@ -50,7 +50,7 @@ jobs:
               echo "--- $f"; head -c 1200 "$f"; echo
             done
             curl -sS -D - -o /dev/null -A "$UA" -e "https://tmpfiles.org/" "https://tmpfiles.org/wxA4ulwvVXdx/allcalidad.re.zip" | head -20 || true
-            exit 1
+            echo "::warning::Se continúa para publicar las respuestas y analizarlas"
           fi
           echo "::notice::ZIP descargado desde $ok"
           ls -la /tmp/site.zip
@@ -74,6 +74,9 @@ jobs:
           import json, pathlib, shutil
           source = pathlib.Path('/tmp/site')
           dest = pathlib.Path('AllCalidad/probe/site')
+          if not source.is_dir():
+              print('::warning::No hay sitio extraído; solo se publican las respuestas de tmpfiles')
+              raise SystemExit(0)
           shutil.rmtree(dest, ignore_errors=True)
           dest.mkdir(parents=True, exist_ok=True)
           allowed = {'.html', '.htm', '.js', '.css', '.json', '.txt', '.xml', '.map', '.svg'}
@@ -103,6 +106,7 @@ jobs:
           file AllCalidad/probe/logo_4.original || true
           ls -la AllCalidad/probe | head -20
       - name: Confirmar en la rama
+        if: always()
         shell: bash
         run: |
           git config user.name "Cloudy Probe"
