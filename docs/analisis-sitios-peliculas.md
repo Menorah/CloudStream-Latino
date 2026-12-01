@@ -25,7 +25,7 @@ crearon cuentas, no se resolvieron CAPTCHAs y no se solicitaron cookies ni token
 | 123pelispop.pro | **Sin complemento viable** | La ficha no expone ninguna fuente de vídeo (`data-url="#"`); solo registro y publicidad. |
 | pelisjuanita.com (`PelisJuanita`) | **Verificado y actualizado (v3)** | Portada (27 secciones), paginación, búsqueda y fichas públicas vía `/tv/app/buscar.php` + verificación interactiva del usuario en `Ajustes (⚙) -> PelisJuanita` (WebView sobre `inicio.php` sin automatizar CAPTCHA); v3 incorpora descifrado completo de **Byse** (ECDSA P-256 `challenge`/`attest` + PoW determinista `captcha/verify` + claves `version`-indexadas AES-256-GCM en `n1mwq.org`/espejos), actualización de claves AES-CBC de `vsembed.com` con respaldo automático `tiktok` cuando `hls` caduca, extractor propio `MixDrop` (`mixdrop.top`/`mxdrop.click` con `Referer` y `User-Agent`), respaldo de `backgroundPosterUrl` a `posterUrl` cuando `img_fondo` está vacío (p. ej. `the-skin-crawler-murders`), y soporte del HTML unificado de búsqueda (`.seriesTag`/`.fecha`, normalización `&`/`'` y `/series/page/N/search?s=`). |
 | pelisenhd.org | **Sin complemento viable (abortado)** | Solo enlaces DDL `.rar`/`.zip` tras temporizador en `financialtrust.info` y Cloudflare Turnstile en `hdpastes.com`, sin vídeo embebido directo. |
-| AllCalidad.re | **Creado desde cero (v1)** | Complemento nuevo sobre la API JSON del tema (`/api/rest/`): 9.356 películas, 1.193 series y 992 animes, búsqueda, 25 géneros, 76 años, fichas, temporadas completas y reproducción HLS de `vimeos.net`/`videoapp.zip`; 13 pruebas contra respuestas reales del sitio + 3 pruebas en vivo. |
+| AllCalidad.re | **Creado desde cero y verificado con Media3 (v1)** | Complemento nuevo sobre la API JSON del tema (`/api/rest/`): 9.356 películas, 1.193 series y 992 animes, búsqueda, 25 géneros, 76 años, fichas, temporadas completas y reproducción HLS de `vimeos.net`/`videoapp.zip` verificado en emulador (run 46715447703); 13 pruebas contra respuestas reales + 3 pruebas en vivo. |
 | Cinecalidad.org | **Verificado con Media3** | API JSON pública (`/wp-api/v1/`): películas, series, animes, novelas y WWE; película, película subtitulada, episodio de serie (10 temporadas / 232 episodios en `csi-miami-2002`) y anime reproducidos con CloudStream + Media3 (`Vimeos` y `Voe`). |
 
 ## Familia trampa: pelissmart, pelisplus.fit, pelisplus-to, cuevana3me, 123pelispop
@@ -248,6 +248,27 @@ Implementación (módulo `AllCalidad/`):
 - Diagnóstico reproducible: `scripts/allcalidad_probe.py` + workflow `Sondeo AllCalidad`
   (volcado en `AllCalidad/probe/`).
 
+Verificación real en CloudStream pre-release + Media3 ExoPlayer (run 46715447703,
+workflow `Reproducción real AllCalidad`, sonda `scripts/playback_probe/AllCalidadProbe.kt`):
+
+| Muestra | Enlaces extraídos | Resultado |
+| --- | --- | --- |
+| Portada completa (26 secciones) | — | 26/26 con tarjetas, 3,7 s |
+| Película `la-odisea-2026` | `[Latino + Inglés + Portugués · Dual 1080p] Vimeos` y `Videoapp` | Reproducida, frames decodificados |
+| Serie `palacio-2026` S01E01 | `Vimeos` y `Videoapp` (`/e/tv/297491/1/1`) | Reproducida, frames decodificados |
+| Anime `arcane-2021` S01E01 | `Vimeos` | Reproducido, frames decodificados |
+
+Master resuelto en la muestra: `https://p8.vimeos.zip/hls2/.../master.m3u8?...&srv=s1`
+(se sustituye por el espejo `s1.vimeos.zip` al validar `#EXTM3U`), con subtítulos
+`English` y `Spanish`.
+
+**Hallazgo importante (solo Android):** el motor `java.util.regex` del emulador (ICU)
+rechaza la clase `[^}]` y dejaba `AllCalidadVimeosParser` en `ExceptionInInitializerError`
+(el JVM de las pruebas lo aceptaba, así que el fallo no aparecía en CI de unit tests).
+Ahora el bloque `tracks:[...]` se recorre con operaciones de cadena y el fallo solo se
+detectó gracias a la sonda de reproducción; conviene evitar llaves dentro de clases de
+caracteres en el resto de complementos.
+
 ## Prácticas fijadas
 
 - Reproducción real (frames decodificados) antes de publicar; las muestras se informan
@@ -256,3 +277,5 @@ Implementación (módulo `AllCalidad/`):
 - No automatizar CAPTCHAs ni desafíos; no pedir cookies, contraseñas ni tokens.
 - No extrapolar bloqueos de la red de Actions a la red del usuario.
 - Las pruebas son de muestras, no del catálogo completo.
+- No confiar solo en los tests JVM: Android/ICU rechaza expresiones que el JVM acepta
+  (p. ej. `[^}]`), así que toda extracción nueva pasa antes por la sonda de emulador.
