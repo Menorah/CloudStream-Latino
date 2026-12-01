@@ -131,6 +131,18 @@ object PlaybackProbe {
                                 "err=${embedResponse.exceptionOrNull()?.javaClass?.simpleName}",
                         )
                     }
+                    val beastUrl = "https://allcalidad.re/peliculas/el-corazon-de-la-bestia-2026/"
+                    val beastLoad = provider.load(beastUrl) as? MovieLoadResponse ?: error("beast load failed")
+                    val beastLinks = collectLinks(provider, beastLoad.dataUrl)
+                    Log.i(
+                        "CSPlaybackProbe",
+                        "beast links=" + beastLinks.map { it.name } + " count=" + beastLinks.size,
+                    )
+                    check(beastLinks.size >= 3) { "expected Vimeos+Videoapp+Voe, got ${beastLinks.map { it.name }}" }
+                    check(beastLinks.any { it.name.contains("Vimeos", true) }) { "beast sin Vimeos" }
+                    check(beastLinks.any { it.name.contains("Videoapp", true) }) { "beast sin Videoapp" }
+                    check(beastLinks.any { it.name.contains("Voe", true) }) { "beast sin Voe" }
+
                     val movieLinks = collectLinks(provider, movieLoad.dataUrl)
                     Log.i("CSPlaybackProbe", "movie links=${movieLinks.map { "${it.name}|${it.quality}" }}")
                     check(movieLinks.any { it.name.contains("Vimeos", true) }) { "no Vimeos link for movie" }
@@ -139,6 +151,7 @@ object PlaybackProbe {
                     val errors = mutableListOf<String>()
                     val targets = mutableListOf(
                         "movie La Odisea" to movieLoad.dataUrl,
+                        "movie El corazon de la bestia" to beastLoad.dataUrl,
                         "series Palacio S01E01" to seriesLoad.episodes.first().data,
                         "anime Arcane S01E01" to animeLoad.episodes.first().data,
                     )

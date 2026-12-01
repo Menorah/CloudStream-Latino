@@ -465,8 +465,14 @@ internal object AllCalidadApi {
 
     fun parsePlayer(json: String): List<AllCalidadEmbed> {
         val root = runCatching { mapper.readTree(json) }.getOrNull() ?: return emptyList()
-        val embedsNode = root.path("data").path("embeds")
-        if (!embedsNode.isArray) return emptyList()
+        val dataNode = root.path("data")
+        // La API responde de dos formas: `data:{downloads,embeds}` o `data:[{lang,quality,url},…]`.
+        val embedsNode = when {
+            dataNode.isArray -> dataNode
+            dataNode.path("embeds").isArray -> dataNode.path("embeds")
+            root.path("embeds").isArray -> root.path("embeds")
+            else -> return emptyList()
+        }
         val result = mutableListOf<AllCalidadEmbed>()
         for (item in embedsNode) {
             val url = normalizeHttpsUrl(item.path("url").asTextOrNull()) ?: continue

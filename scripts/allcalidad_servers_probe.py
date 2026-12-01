@@ -8,6 +8,7 @@ Uso:
 from __future__ import annotations
 
 import json
+import pathlib
 import re
 import sys
 import urllib.request
@@ -69,6 +70,11 @@ def player_embeds(post: int) -> tuple[list[dict], dict]:
         except json.JSONDecodeError:
             print(f"player {url} -> HTTP {status} sin JSON")
             continue
+        if query in ("_any=1", ""):
+            shape = "list" if isinstance(payload.get("data"), list) else "dict"
+            out_dir = pathlib.Path("AllCalidad/probe")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / f"player-{post}-{shape}.json").write_text(body)
         data = payload.get("data")
         key = query or "(sin extra)"
         if isinstance(data, dict):
