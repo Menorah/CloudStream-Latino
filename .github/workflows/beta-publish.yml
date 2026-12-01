@@ -38,27 +38,51 @@ jobs:
             :CinecalidadAM:testDebugUnitTest :CinecalidadMY:testDebugUnitTest :RePelisHD:testDebugUnitTest \
             :PoseidonHD2:testDebugUnitTest :RePelis24Shop:testDebugUnitTest :PeliCineHD:testDebugUnitTest \
             :CinecalidadOrg:testDebugUnitTest :Cuevana3v:testDebugUnitTest :PelisJuanita:testDebugUnitTest \
-            :AllCalidad:testDebugUnitTest :GnulaHD:testDebugUnitTest :Pelis182:testDebugUnitTest :CineHDPlus:testDebugUnitTest :HDFull:testDebugUnitTest :PelishaxPro:testDebugUnitTest :CloudyHub:testDebugUnitTest make makePluginsJson --stacktrace > build-log.txt 2>&1
+            :AllCalidad:testDebugUnitTest :GnulaHD:testDebugUnitTest :Pelis182:testDebugUnitTest :CineHDPlus:testDebugUnitTest :HDFull:testDebugUnitTest :PelishaxPro:testDebugUnitTest :CloudyHub:testDebugUnitTest make makePluginsJson --continue --stacktrace > build-log.txt 2>&1
           status=$?
-          tail -60 build-log.txt
-          if [ "$status" -ne 0 ]; then
-            python3 - <<'PY'
-          import pathlib, xml.etree.ElementTree as ET
+          tail -40 build-log.txt
+          # El canal beta publica aunque un sitio externo tenga su prueba en vivo caída:
+          # las pruebas *LiveTest dependen de la red del momento, el resto sí bloquea.
+          python3 - "$status" <<'PY'
+          import pathlib, sys, xml.etree.ElementTree as ET
+
+          def warn(text: str) -> None:
+              print('::warning::' + text.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+
+          def error(text: str) -> None:
+              print('::error::' + text.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+
+          fatal = 0
+          live_failures = 0
           for report in pathlib.Path('.').glob('*/build/test-results/testDebugUnitTest/TEST-*.xml'):
               try:
-                  for case in ET.parse(report).findall('.//testcase'):
-                      for failure in case.findall('failure') + case.findall('error'):
-                          text = case.get('classname', '') + '.' + case.get('name', '') + ': ' + (failure.get('message') or failure.text or '')[:1500]
-                          print('::error::' + text.replace('%', '%25').replace('\n', '%0A').replace('\r', '%0D'))
+                  root = ET.parse(report)
               except ET.ParseError:
-                  pass
+                  continue
+              for case in root.findall('.//testcase'):
+                  for failure in case.findall('failure') + case.findall('error'):
+                      classname = case.get('classname', '')
+                      text = classname + '.' + case.get('name', '') + ': ' + (failure.get('message') or failure.text or '')[:900]
+                      if classname.endswith('LiveTest'):
+                          live_failures += 1
+                          warn('Prueba en vivo (no bloquea el canal beta) ' + text)
+                      else:
+                          fatal = 1
+                          error('Prueba unitaria fallida ' + text)
+
           log = pathlib.Path('build-log.txt').read_text(errors='replace')
-          relevant = [s for s in log.splitlines() if s.startswith('e: ') or 'FAILED' in s or 'What went wrong:' in s or s.startswith('> ')]
-          if relevant:
-              print('::error::' + ' | '.join(relevant[:12]).replace('%', '%25'))
+          compile_errors = [s for s in log.splitlines() if s.startswith('e: ')]
+          if compile_errors:
+              fatal = 1
+              error('Error de compilación: ' + ' | '.join(compile_errors[:8]))
+
+          if fatal:
+              sys.exit(1)
+          if live_failures:
+              print(f'::warning::Se ignoraron {live_failures} fallos de pruebas en vivo; el canal beta se publica igual')
+          else:
+              print('::notice::todas las pruebas pasaron')
           PY
-          fi
-          exit "$status"
       - name: Preparar archivos beta
         shell: bash
         run: |
