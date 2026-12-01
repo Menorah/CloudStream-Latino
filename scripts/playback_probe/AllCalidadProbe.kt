@@ -146,13 +146,15 @@ object PlaybackProbe {
                         }.getOrDefault("")
                     } else ""
                     val beastEmbeds = runCatching { AllCalidadApi.parsePlayer(beastJson) }.getOrDefault(emptyList())
-                    val extractDiag = beastEmbeds.joinToString(" ;; ") { e ->
+                    val diagParts = mutableListOf<String>()
+                    for (e in beastEmbeds) {
                         val got = mutableListOf<ExtractorLink>()
                         val failure = runCatching {
                             loadExtractor(e.url, "https://allcalidad.re/", {}, { got.add(it) })
                         }.exceptionOrNull()
-                        "${e.url} -> ${got.map { it.name }} err=${failure?.let { it::class.simpleName + ": " + it.message }}"
+                        diagParts += "${e.url} -> ${got.map { it.name }} err=${failure?.let { it::class.simpleName + ": " + it.message }}"
                     }
+                    val extractDiag = diagParts.joinToString(" ;; ")
                     Log.i("CSPlaybackProbe", "beast postId=$beastPostId embeds=${beastEmbeds.map { it.url }}")
                     Log.i("CSPlaybackProbe", "beast extract diag=$extractDiag")
                     if (beastLinks.size < 3) {
