@@ -770,4 +770,35 @@ class PeliCineHDMarkupTest {
         assertFalse(BrowserSiteTransport.isSkippableSiteAsset("/peliculas/"))
         assertFalse(BrowserSiteTransport.isSkippableSiteAsset("/wp-admin/admin-ajax.php"))
     }
+
+    @Test
+    fun clearanceCookieDetectionAcceptsOnlyRealCfClearance() {
+        assertTrue(SiteClient.cookieHasClearance("cf_clearance=abc123; __cf_bm=xyz"))
+        assertTrue(SiteClient.cookieHasClearance("__cf_bm=xyz; cf_clearance=abc123; cf_use_ob=0"))
+        assertFalse(SiteClient.cookieHasClearance("__cf_bm=xyz"))
+        assertFalse(SiteClient.cookieHasClearance("cf_clearance="))
+        assertFalse(SiteClient.cookieHasClearance(""))
+        assertFalse(SiteClient.cookieHasClearance(null))
+    }
+
+    @Test
+    fun manualVerificationRunsOnlyOncePerClientSession() {
+        val challenge = "<html><title>Just a moment...</title><script>window._cf_chl_opt=1</script></html>"
+        val transport = object : SiteTransport {
+            override suspend fun get(url: String, headers: Map<String, String>) =
+                SiteResponse(403, url, challenge)
+
+            override suspend fun post(url: String, form: Map<String, String>, headers: Map<String, String>) =
+                SiteResponse(403, url, challenge)
+        }
+        var attempts = 0
+        val client = SiteClient(
+            http = transport,
+            browser = transport,
+            manualVerification = { attempts += 1; true },
+        )
+        client.get(site("/peliculas/"))
+        client.get(site("/series/"))
+        assertEquals(1, attempts)
+    }
 }
