@@ -782,7 +782,7 @@ class PeliCineHDMarkupTest {
     }
 
     @Test
-    fun manualVerificationRunsOnlyOncePerClientSession() {
+    fun manualVerificationRunsOnlyOncePerClientSession() = runBlocking {
         val challenge = "<html><title>Just a moment...</title><script>window._cf_chl_opt=1</script></html>"
         val transport = object : SiteTransport {
             override suspend fun get(url: String, headers: Map<String, String>) =
