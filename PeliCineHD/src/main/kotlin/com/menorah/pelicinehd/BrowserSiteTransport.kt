@@ -325,6 +325,7 @@ internal class BrowserSiteTransport(
         var status = 200
         var fetchStarted = false
         var sawChallenge = false
+        var interactiveChallengeSince = 0L
         var generation = 0
         var navigatedPageUrl: String? = null
         var navigatedPageText: String? = null
@@ -452,17 +453,13 @@ internal class BrowserSiteTransport(
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         val uri = request.url
                         val scheme = uri.scheme?.lowercase().orEmpty()
-                        val host = uri.host.orEmpty().lowercase()
                         if (scheme in listOf("blob", "data", "about")) {
                             return testResponse?.invoke(request)
                         }
-                        val urlStr = uri.toString()
-                        val isSite = PeliCineHDMarkup.siteUrl(urlStr)
-                        val allowed = isSite || (scheme == "https" && isAllowedChallengeHost(host))
-                        if (!allowed) {
-                            return EMPTY_INTERCEPT_RESPONSE()
-                        }
-                        if (!request.isForMainFrame && isSite && isSkippableSiteAsset(uri.path)) {
+                        // Cloudflare encadena varios orígenes (challenge-platform, turnstile, insights) y
+                        // bloquea la verificación si alguno falta; solo se descartan imágenes, fuentes y
+                        // vídeo de la propia web, que no aportan a la resolución del reto.
+                        if (!request.isForMainFrame && isSkippableSiteAsset(uri.path)) {
                             return EMPTY_INTERCEPT_RESPONSE()
                         }
                         return testResponse?.invoke(request)
@@ -511,6 +508,17 @@ internal class BrowserSiteTransport(
                             val readyState = page.optString("ready")
                             if (SiteClient.looksLikeChallenge(pageText)) {
                                 sawChallenge = true
+                                // Un Turnstile con widget no se resuelve en un WebView invisible: se
+                                // corta pronto para pasar a la verificación en pantalla.
+                                val interactive = pageText.contains("cf-turnstile", true)
+                                if (interactive) {
+                                    val now = System.currentTimeMillis()
+                                    if (interactiveChallengeSince == 0L) interactiveChallengeSince = now
+                                    if (now - interactiveChallengeSince >= INTERACTIVE_GRACE_MS) {
+                                        finish(Result.failure(IllegalStateException(INTERACTIVE_CHALLENGE_MESSAGE)))
+                                        return@evaluateJavascript
+                                    }
+                                }
                                 handler.postDelayed({ checkReady(view, url, currentGeneration) }, CHALLENGE_POLL_MS)
                                 return@evaluateJavascript
                             }
@@ -655,7 +663,9 @@ fetch($quotedTarget,$opts).then(async function(r){var t=await r.text();deliver(J
     }
 
     companion object {
-        private const val WEBVIEW_MILLIS = 15_000L
+        private const val WEBVIEW_MILLIS = 25_000L
+        private const val INTERACTIVE_GRACE_MS = 4_000L
+        const val INTERACTIVE_CHALLENGE_MESSAGE = "PeliCineHD pidió una verificación interactiva."
         private const val RESIDENT_FETCH_TIMEOUT_MS = 12_000L
         private const val IDLE_DISPOSE_MS = 180_000L
         private const val READY_POLL_MS = 60L
@@ -684,6 +694,8 @@ fetch($quotedTarget,$opts).then(async function(r){var t=await r.text();deliver(J
 
         internal fun isAllowedChallengeHost(host: String): Boolean =
             CHALLENGE_HOSTS.any { host == it || host.endsWith(".$it") }
+
+        internal fun cookieHasClearance(cookie: String?): Boolean = SiteClient.cookieHasClearance(cookie)
 
         internal fun looksLikeSiteContent(text: String): Boolean =
             !SiteClient.looksLikeChallenge(text) && (

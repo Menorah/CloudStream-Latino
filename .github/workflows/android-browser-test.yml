@@ -10,6 +10,11 @@ on:
         description: "Diagnosticar reproductores reales (puede fallar por causas externas)"
         type: boolean
         default: false
+      api:
+        description: "Nivel de API del emulador (29 = WebView viejo, 34 = WebView moderno)"
+        type: string
+        default: '29'
+
   push:
     branches: ['arena/**']
     paths:
@@ -37,7 +42,7 @@ jobs:
       - name: Ejecutar pruebas con WebView real
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 29
+          api-level: ${{ inputs.api || '29' }}
           target: google_apis
           arch: x86_64
           disable-animations: true

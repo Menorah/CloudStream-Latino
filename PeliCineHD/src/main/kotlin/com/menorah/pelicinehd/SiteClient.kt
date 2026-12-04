@@ -35,6 +35,12 @@ internal class SiteClient(
     preferAlternateBrowserInitially: Boolean = false,
     private val onBrowserModeSelected: ((useAlternate: Boolean) -> Unit)? = null,
     private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
+    /**
+     * Se invoca cuando el reto anti-bots no se resuelve solo: muestra la verificación al usuario.
+     * Recibe el User-Agent con el que se harán las peticiones HTTP, porque `cf_clearance` queda
+     * ligado al navegador que resolvió el reto.
+     */
+    private val manualVerification: (suspend (String) -> Boolean)? = null,
 ) {
     private enum class TransportMode {
         UNPROBED,
@@ -45,7 +51,11 @@ internal class SiteClient(
     private data class CachedResponse(val response: SiteResponse, val storedAtMs: Long)
 
     private val cfMutex = Mutex()
+    private val manualMutex = Mutex()
     private val cfGeneration = AtomicInteger(0)
+
+    @Volatile
+    private var manualVerificationAttempted = false
     private val responseCache = ConcurrentHashMap<String, CachedResponse>()
 
     @Volatile
@@ -145,6 +155,7 @@ internal class SiteClient(
                             initialHttp = initialHttp,
                             initialResponse = initialResponse,
                             browserCall = browserCall,
+                            httpCall = httpCall,
                         )
                     }
                 }
@@ -194,6 +205,7 @@ internal class SiteClient(
                     initialHttp = initialHttp,
                     initialResponse = initialResponse,
                     browserCall = browserCall,
+                    httpCall = httpCall,
                 )
             }
         }
@@ -250,6 +262,7 @@ internal class SiteClient(
                     initialHttp = null,
                     initialResponse = null,
                     browserCall = browserCall,
+                    httpCall = httpCall,
                 )
             }
         }
@@ -277,6 +290,7 @@ internal class SiteClient(
         initialHttp: Result<SiteResponse>?,
         initialResponse: SiteResponse?,
         browserCall: suspend (SiteTransport, Map<String, String>) -> SiteResponse,
+        httpCall: suspend (Map<String, String>) -> SiteResponse,
     ): SiteResponse {
         val browserOutcome = tryBrowserModes(headers, browserCall)
         val fromBrowser = browserOutcome.response
@@ -292,6 +306,28 @@ internal class SiteClient(
             return fromBrowser
         }
 
+        // El reto no se resolvió a solas (típico Turnstile interactivo): se ofrece resolverlo en pantalla.
+        if (tryManualVerification()) {
+            val freshCookie = runCatching { cookies.getCookie(url) }.getOrNull().orEmpty()
+            val retriedHttp = attemptResult {
+                httpCall(withHttpHeaders(headers, freshCookie, activeUserAgent))
+            }.getOrNull()
+            if (retriedHttp != null && !needsBrowserFallback(retriedHttp)) {
+                mode = TransportMode.HTTP
+                cfGeneration.incrementAndGet()
+                runCatching { cookies.flush() }
+                return retriedHttp
+            }
+            val retriedBrowser = attemptResult {
+                browserCall(activeBrowser, withBrowserHeaders(headers, activeUserAgent))
+            }.getOrNull()
+            if (retriedBrowser != null && !needsBrowserFallback(retriedBrowser)) {
+                mode = TransportMode.BROWSER
+                runCatching { cookies.flush() }
+                return retriedBrowser
+            }
+        }
+
         if (fromBrowser != null) {
             return fromBrowser
         }
@@ -305,6 +341,17 @@ internal class SiteClient(
     }
 
     private data class BrowserAttempt(val response: SiteResponse?, val error: Throwable?)
+
+    private suspend fun tryManualVerification(): Boolean {
+        val callback = manualVerification ?: return false
+        return manualMutex.withLock {
+            if (manualVerificationAttempted) return@withLock false
+            manualVerificationAttempted = true
+            val solved = attemptResult { callback(activeUserAgent) }.getOrDefault(false)
+            if (solved) runCatching { cookies.flush() }
+            solved
+        }
+    }
 
     private suspend fun tryBrowserModes(
         headers: Map<String, String>,
@@ -391,6 +438,13 @@ internal class SiteClient(
                 .trim()
         }
 
+        /** `cf_clearance` presente y con valor: Cloudflare ya aceptó esta sesión. */
+        fun cookieHasClearance(cookie: String?): Boolean =
+            !cookie.isNullOrBlank() && cookie.split(';').any { part ->
+                part.trim().startsWith("cf_clearance=", ignoreCase = true) &&
+                    part.substringAfter('=').trim().isNotEmpty()
+            }
+
         fun looksLikeChallenge(text: String): Boolean =
             text.contains("id=\"challenge-form\"", true) ||
                 text.contains("id=\"cf-challenge-running\"", true) ||
@@ -409,7 +463,7 @@ internal class SiteClient(
         private fun needsBrowserFallback(response: SiteResponse): Boolean =
             response.code in listOf(403, 429, 503) || looksLikeChallenge(response.text)
 
-        fun create(context: Context): SiteClient {
+        fun create(context: Context, manualVerification: (suspend (String) -> Boolean)? = null): SiteClient {
             val appCtx = context.applicationContext
             val rawUa = runCatching { WebSettings.getDefaultUserAgent(appCtx) }
                 .getOrNull()
@@ -453,6 +507,7 @@ internal class SiteClient(
                 onBrowserModeSelected = { useAlt ->
                     prefs?.edit()?.putBoolean(KEY_PREFER_CLEAN_UA, useAlt)?.apply()
                 },
+                manualVerification = manualVerification,
             )
         }
     }

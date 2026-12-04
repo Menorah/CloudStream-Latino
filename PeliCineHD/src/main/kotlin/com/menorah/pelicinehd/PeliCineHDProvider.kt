@@ -62,8 +62,17 @@ class PeliCineHDProvider(context: Context) : MainAPI() {
         "/category/war-politics/" to "War & Politics",
     )
 
+    private val hostContext = context
     private val appContext = context.applicationContext
-    private val site by lazy { SiteClient.create(appContext) }
+    private val site by lazy {
+        SiteClient.create(
+            appContext,
+            // El diálogo necesita un contexto con Activity para mostrar el WebView de verificación.
+            manualVerification = { userAgent ->
+                PeliCineHDVerificationDialog.ensure(hostContext, userAgent = userAgent)
+            },
+        )
+    }
     private val catalogGate = Semaphore(8)
 
     private suspend fun fetch(input: String, headers: Map<String, String> = emptyMap()): Document {
@@ -71,7 +80,10 @@ class PeliCineHDProvider(context: Context) : MainAPI() {
         require(PeliCineHDMarkup.siteUrl(target)) { "Dirección fuera de PeliCineHD" }
         val response = site.get(target, headers)
         if (SiteClient.looksLikeChallenge(response.text)) {
-            throw ErrorLoadingException("PeliCineHD solicitó verificación anti-bots (HTTP ${response.code}).")
+            throw ErrorLoadingException(
+                "PeliCineHD pidió la verificación de Cloudflare y no se completó. " +
+                    "Vuelve a intentarlo y completa la verificación en la pantalla que aparece.",
+            )
         }
         if (!response.isSuccessful) throw IllegalStateException("PeliCineHD no respondió correctamente (HTTP ${response.code}).")
         return Jsoup.parse(response.text, response.url)

@@ -18,6 +18,8 @@ fi
 if [ "${RUN_HOST_DIAGNOSTICS:-}" = "1" ]; then
   adb logcat -d -v raw -s AOHostProbe:I '*:S' | python3 -c 'import sys; [print("::notice::" + x.strip().replace("%", "%25")) for x in sys.stdin if x.lstrip().startswith("{")]'
 fi
+adb logcat -d -v raw -s PCHDLive:I '*:S' | python3 -c 'import sys; [print("::notice::" + x.strip().replace("%", "%25")) for x in sys.stdin if x.lstrip().startswith("{")]'
+
 if [ "$status" -ne 0 ]; then
   python3 - <<'PY'
 import pathlib, xml.etree.ElementTree as ET
