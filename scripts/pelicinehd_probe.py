@@ -167,6 +167,34 @@ def main() -> int:
             info = fetch(url, ua)
             print(f"  {name}: {json.dumps(info, ensure_ascii=False)[:900]}")
 
+    print("\n===== variantes que podrían no estar detrás del reto")
+    variants = [
+        ("www", "https://www.pelicinehd.com/", {}),
+        ("http", "http://pelicinehd.com/", {}),
+        ("rss", BASE + "/?feed=rss2", {}),
+        ("sitemap", BASE + "/wp-sitemap.xml", {}),
+        ("json-accept", BASE + "/wp-json/wp/v2/posts?per_page=1", {"Accept": "application/json"}),
+        ("ajax-get", BASE + "/wp-admin/admin-ajax.php?action=action_select_season&season=1&post=1", {"X-Requested-With": "XMLHttpRequest", "Referer": BASE + "/"}),
+        ("robots-google", BASE + "/robots.txt", {}),
+        ("cdn-cgi", BASE + "/cdn-cgi/trace", {}),
+    ]
+    for name, url, extra in variants:
+        info = fetch(url, UAS["chrome-desktop"], extra)
+        print(f"  {name}: {json.dumps(info, ensure_ascii=False)[:600]}")
+
+    print("\n===== mirrors candidatos")
+    for host in (
+        "pelicinehd.net",
+        "pelicinehd.tv",
+        "pelicinehd.la",
+        "pelicinehd.vip",
+        "pelicinehd.org",
+        "pelicinehd.info",
+        "pelicinehdonline.com",
+    ):
+        info = fetch(f"https://{host}/", UAS["chrome-desktop"])
+        print(f"  {host}: {json.dumps(info, ensure_ascii=False)[:400]}")
+
     print("\n===== cabeceras específicas")
     raw_tls_probe()
     return 0
