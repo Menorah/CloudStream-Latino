@@ -323,3 +323,33 @@ caracteres en el resto de complementos.
 - Las pruebas son de muestras, no del catálogo completo.
 - No confiar solo en los tests JVM: Android/ICU rechaza expresiones que el JVM acepta
   (p. ej. `[^}]`), así que toda extracción nueva pasa antes por la sonda de emulador.
+
+## PeliCineHD (pelicinehd.com) — Cloudflare «Just a moment…» en todas las rutas
+
+Medición real (2026-12, desde IP de centro de datos y desde emulador Android):
+
+| Ruta | Cliente | Resultado |
+| --- | --- | --- |
+| `/`, `/peliculas/`, `/?s=…`, `/wp-json/wp/v2/posts`, `/wp-admin/admin-ajax.php`, `/?feed=rss2`, `/wp-sitemap.xml`, `/robots.txt` | curl, urllib, Chrome de escritorio, Chrome Android, WebView, «Cloudstream» | **403** `cf-mitigated: challenge`, `server: cloudflare`, HTML de 5–45 KB con `window._cf_chl_opt` y Turnstile |
+| `/cdn-cgi/trace` | cualquiera | 200 (Cloudflare exime este punto de control) |
+| `http://` y `https://` | cualquiera | mismo reto |
+
+- El reto aplica a **todas** las rutas y también al `admin-ajax.php` que usa el tema para las
+  temporadas, así que no hay atajo por API: sin `cf_clearance` no se puede pedir ni el catálogo.
+- No existen espejos (`pelicinehd.net/.tv/.la/.vip/.org/.info`, `www.`) ni origen directo: el
+  certificado es de Cloudflare (`Google Trust Services WE1`, SAN `pelicinehd.com`, `*.pelicinehd.com`).
+- Desde la IP residencial del usuario el mismo reto se resuelve solo en Chrome, por eso «la web abre
+  normal»: Cloudflare confía en la sesión del navegador, no en el cliente HTTP de la app.
+
+Estrategia del complemento (capas, de más rápida a más lenta):
+
+1. **HTTP con cookies guardadas**: si existe `cf_clearance` vigente, todo va por OkHttp con el mismo
+   User-Agent del WebView (Cloudflare liga el pase al UA).
+2. **WebView invisible**: carga la ruta, deja pasar todos los orígenes que encadena el reto
+   (`challenges.cloudflare.com`, `challenge-platform`, `cloudflareinsights`) y solo descarta
+   imágenes, fuentes y vídeo. Presupuesto 25 s. Si detecta Turnstile con widget, corta a los 4 s:
+   ese reto no se resuelve sin interacción.
+3. **Verificación visible** (`PeliCineHDVerificationDialog`): pantalla completa con WebView real
+   —mismo patrón que PelisJuanita— para que la persona complete el reto. En cuanto aparece
+   `cf_clearance` se cierra sola, se hace `CookieManager.flush()` y las peticiones siguen por HTTP.
+
