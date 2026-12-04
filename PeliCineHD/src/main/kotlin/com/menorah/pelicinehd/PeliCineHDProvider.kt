@@ -63,7 +63,12 @@ class PeliCineHDProvider(context: Context) : MainAPI() {
     )
 
     private val appContext = context.applicationContext
-    private val site by lazy { SiteClient.create(appContext) }
+    private val site by lazy {
+        SiteClient.create(
+            appContext,
+            manualVerification = { PeliCineHDVerificationDialog.ensure(appContext) },
+        )
+    }
     private val catalogGate = Semaphore(8)
 
     private suspend fun fetch(input: String, headers: Map<String, String> = emptyMap()): Document {

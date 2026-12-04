@@ -452,17 +452,13 @@ internal class BrowserSiteTransport(
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         val uri = request.url
                         val scheme = uri.scheme?.lowercase().orEmpty()
-                        val host = uri.host.orEmpty().lowercase()
                         if (scheme in listOf("blob", "data", "about")) {
                             return testResponse?.invoke(request)
                         }
-                        val urlStr = uri.toString()
-                        val isSite = PeliCineHDMarkup.siteUrl(urlStr)
-                        val allowed = isSite || (scheme == "https" && isAllowedChallengeHost(host))
-                        if (!allowed) {
-                            return EMPTY_INTERCEPT_RESPONSE()
-                        }
-                        if (!request.isForMainFrame && isSite && isSkippableSiteAsset(uri.path)) {
+                        // Cloudflare encadena varios orígenes (challenge-platform, turnstile, insights) y
+                        // bloquea la verificación si alguno falta; solo se descartan imágenes, fuentes y
+                        // vídeo de la propia web, que no aportan a la resolución del reto.
+                        if (!request.isForMainFrame && isSkippableSiteAsset(uri.path)) {
                             return EMPTY_INTERCEPT_RESPONSE()
                         }
                         return testResponse?.invoke(request)
@@ -655,7 +651,7 @@ fetch($quotedTarget,$opts).then(async function(r){var t=await r.text();deliver(J
     }
 
     companion object {
-        private const val WEBVIEW_MILLIS = 15_000L
+        private const val WEBVIEW_MILLIS = 25_000L
         private const val RESIDENT_FETCH_TIMEOUT_MS = 12_000L
         private const val IDLE_DISPOSE_MS = 180_000L
         private const val READY_POLL_MS = 60L
@@ -684,6 +680,12 @@ fetch($quotedTarget,$opts).then(async function(r){var t=await r.text();deliver(J
 
         internal fun isAllowedChallengeHost(host: String): Boolean =
             CHALLENGE_HOSTS.any { host == it || host.endsWith(".$it") }
+
+        internal fun cookieHasClearance(cookie: String?): Boolean =
+            !cookie.isNullOrBlank() && cookie.split(';').any { part ->
+                part.trim().startsWith("cf_clearance=", ignoreCase = true) &&
+                    part.substringAfter('=').trim().isNotEmpty()
+            }
 
         internal fun looksLikeSiteContent(text: String): Boolean =
             !SiteClient.looksLikeChallenge(text) && (
