@@ -151,6 +151,7 @@ internal class SiteClient(
                             initialHttp = initialHttp,
                             initialResponse = initialResponse,
                             browserCall = browserCall,
+                            httpCall = httpCall,
                         )
                     }
                 }
@@ -200,6 +201,7 @@ internal class SiteClient(
                     initialHttp = initialHttp,
                     initialResponse = initialResponse,
                     browserCall = browserCall,
+                    httpCall = httpCall,
                 )
             }
         }
@@ -256,6 +258,7 @@ internal class SiteClient(
                     initialHttp = null,
                     initialResponse = null,
                     browserCall = browserCall,
+                    httpCall = httpCall,
                 )
             }
         }
@@ -283,6 +286,7 @@ internal class SiteClient(
         initialHttp: Result<SiteResponse>?,
         initialResponse: SiteResponse?,
         browserCall: suspend (SiteTransport, Map<String, String>) -> SiteResponse,
+        httpCall: suspend (Map<String, String>) -> SiteResponse,
     ): SiteResponse {
         val browserOutcome = tryBrowserModes(headers, browserCall)
         val fromBrowser = browserOutcome.response
@@ -429,6 +433,13 @@ internal class SiteClient(
                 .replace(Regex("\\s{2,}"), " ")
                 .trim()
         }
+
+        /** `cf_clearance` presente y con valor: Cloudflare ya aceptó esta sesión. */
+        fun cookieHasClearance(cookie: String?): Boolean =
+            !cookie.isNullOrBlank() && cookie.split(';').any { part ->
+                part.trim().startsWith("cf_clearance=", ignoreCase = true) &&
+                    part.substringAfter('=').trim().isNotEmpty()
+            }
 
         fun looksLikeChallenge(text: String): Boolean =
             text.contains("id=\"challenge-form\"", true) ||

@@ -681,11 +681,7 @@ fetch($quotedTarget,$opts).then(async function(r){var t=await r.text();deliver(J
         internal fun isAllowedChallengeHost(host: String): Boolean =
             CHALLENGE_HOSTS.any { host == it || host.endsWith(".$it") }
 
-        internal fun cookieHasClearance(cookie: String?): Boolean =
-            !cookie.isNullOrBlank() && cookie.split(';').any { part ->
-                part.trim().startsWith("cf_clearance=", ignoreCase = true) &&
-                    part.substringAfter('=').trim().isNotEmpty()
-            }
+        internal fun cookieHasClearance(cookie: String?): Boolean = SiteClient.cookieHasClearance(cookie)
 
         internal fun looksLikeSiteContent(text: String): Boolean =
             !SiteClient.looksLikeChallenge(text) && (
