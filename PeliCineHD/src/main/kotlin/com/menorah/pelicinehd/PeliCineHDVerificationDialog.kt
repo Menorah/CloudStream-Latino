@@ -72,8 +72,16 @@ internal object PeliCineHDVerificationDialog {
         if (hasClearance()) return true
 
         val activity = context.findActivity()
-        if (activity == null) {
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
             log(mapOf("result" to "sin-actividad", "url" to target))
+            runCatching {
+                android.widget.Toast.makeText(
+                    context.applicationContext,
+                    "PeliCineHD necesita que completes la verificación de Cloudflare: " +
+                        "vuelve a abrir el complemento.",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
             return false
         }
 
