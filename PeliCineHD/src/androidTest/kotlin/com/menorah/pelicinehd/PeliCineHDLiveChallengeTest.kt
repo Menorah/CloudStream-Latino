@@ -1,9 +1,14 @@
 package com.menorah.pelicinehd
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
 import android.util.Log
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.WebSettings
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -74,7 +79,11 @@ class PeliCineHDLiveChallengeTest {
         clearCookies()
         webViewProbe("clean-ua", SiteClient.cleanBrowserUserAgent(defaultUa), 45_000L)
 
-        // 3) El transporte propio del complemento, con su presupuesto de 15 s por navegador.
+        // 3) WebView visible dentro de una Activity: es lo que muestra el diálogo de verificación.
+        clearCookies()
+        attachedWebViewProbe("attached", 60_000L)
+
+        // 4) El transporte propio del complemento (25 s por navegador).
         clearCookies()
         val started = System.currentTimeMillis()
         val outcome = runCatching {
@@ -97,6 +106,78 @@ class PeliCineHDLiveChallengeTest {
                 "cookies" to cookiesFor(root),
             ),
         )
+    }
+
+    /**
+     * Igual que el diálogo real: el WebView se añade a la ventana de una Activity visible y se
+     * espera a que Cloudflare emita `cf_clearance`.
+     */
+    private suspend fun attachedWebViewProbe(label: String, waitMs: Long) {
+        val started = System.currentTimeMillis()
+        val testContext = instrumentation.context
+        val activity: Activity = instrumentation.startActivitySync(
+            Intent(testContext, PCHDTestActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        val container = suspendCancellableCoroutine<FrameLayout> { continuation ->
+            instrumentation.runOnMainSync {
+                continuation.resume((activity as PCHDTestActivity).container)
+            }
+        }
+        val view: WebView = suspendCancellableCoroutine { continuation ->
+            instrumentation.runOnMainSync {
+                val created = WebView(activity)
+                created.settings.javaScriptEnabled = true
+                created.settings.domStorageEnabled = true
+                created.settings.useWideViewPort = true
+                created.settings.loadWithOverviewMode = true
+                runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(created, true) }
+                created.webChromeClient = WebChromeClient()
+                container.addView(
+                    created,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                )
+                continuation.resume(created)
+            }
+        }
+        var clearanceMs: Long? = null
+        val deadline = started + waitMs
+        try {
+            instrumentation.runOnMainSync { view.loadUrl("$root/peliculas/") }
+            while (System.currentTimeMillis() < deadline) {
+                if (cookiesFor(root).contains("cf_clearance")) {
+                    clearanceMs = System.currentTimeMillis() - started
+                    break
+                }
+                delay(250)
+            }
+        } finally {
+            val snapshot = suspendCancellableCoroutine<String> { continuation ->
+                instrumentation.runOnMainSync {
+                    view.evaluateJavascript(
+                        "JSON.stringify({title:document.title,url:location.href})",
+                    ) { raw -> continuation.resume(raw ?: "null") }
+                }
+            }
+            instrumentation.runOnMainSync {
+                runCatching {
+                    container.removeView(view)
+                    view.stopLoading()
+                    view.destroy()
+                }
+                runCatching { activity.finish() }
+            }
+            log(
+                label,
+                mapOf(
+                    "ms" to (System.currentTimeMillis() - started),
+                    "clearanceMs" to clearanceMs,
+                    "cookieNames" to cookiesFor(root).split(";").map { it.trim().substringBefore("=") }
+                        .filter { it.isNotBlank() },
+                    "snapshot" to snapshot,
+                ),
+            )
+        }
     }
 
     /**
