@@ -325,6 +325,7 @@ internal class BrowserSiteTransport(
         var status = 200
         var fetchStarted = false
         var sawChallenge = false
+        var interactiveChallengeSince = 0L
         var generation = 0
         var navigatedPageUrl: String? = null
         var navigatedPageText: String? = null
@@ -507,6 +508,17 @@ internal class BrowserSiteTransport(
                             val readyState = page.optString("ready")
                             if (SiteClient.looksLikeChallenge(pageText)) {
                                 sawChallenge = true
+                                // Un Turnstile con widget no se resuelve en un WebView invisible: se
+                                // corta pronto para pasar a la verificación en pantalla.
+                                val interactive = pageText.contains("cf-turnstile", true)
+                                if (interactive) {
+                                    val now = System.currentTimeMillis()
+                                    if (interactiveChallengeSince == 0L) interactiveChallengeSince = now
+                                    if (now - interactiveChallengeSince >= INTERACTIVE_GRACE_MS) {
+                                        finish(Result.failure(IllegalStateException(INTERACTIVE_CHALLENGE_MESSAGE)))
+                                        return@evaluateJavascript
+                                    }
+                                }
                                 handler.postDelayed({ checkReady(view, url, currentGeneration) }, CHALLENGE_POLL_MS)
                                 return@evaluateJavascript
                             }
@@ -652,6 +664,8 @@ fetch($quotedTarget,$opts).then(async function(r){var t=await r.text();deliver(J
 
     companion object {
         private const val WEBVIEW_MILLIS = 25_000L
+        private const val INTERACTIVE_GRACE_MS = 4_000L
+        const val INTERACTIVE_CHALLENGE_MESSAGE = "PeliCineHD pidió una verificación interactiva."
         private const val RESIDENT_FETCH_TIMEOUT_MS = 12_000L
         private const val IDLE_DISPOSE_MS = 180_000L
         private const val READY_POLL_MS = 60L

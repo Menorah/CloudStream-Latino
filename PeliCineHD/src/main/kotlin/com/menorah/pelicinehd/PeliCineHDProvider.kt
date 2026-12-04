@@ -66,7 +66,9 @@ class PeliCineHDProvider(context: Context) : MainAPI() {
     private val site by lazy {
         SiteClient.create(
             appContext,
-            manualVerification = { PeliCineHDVerificationDialog.ensure(appContext) },
+            manualVerification = { userAgent ->
+                PeliCineHDVerificationDialog.ensure(appContext, userAgent = userAgent)
+            },
         )
     }
     private val catalogGate = Semaphore(8)

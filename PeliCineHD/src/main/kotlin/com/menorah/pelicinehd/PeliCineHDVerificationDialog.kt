@@ -64,7 +64,11 @@ internal object PeliCineHDVerificationDialog {
     fun hasClearance(): Boolean = SiteClient.cookieHasClearance(siteCookies())
 
     /** Devuelve true cuando la sesión ya tiene `cf_clearance` (resuelto antes o por la persona). */
-    suspend fun ensure(context: Context, target: String = "${PeliCineHDMarkup.BASE}/peliculas/"): Boolean {
+    suspend fun ensure(
+        context: Context,
+        userAgent: String? = null,
+        target: String = "${PeliCineHDMarkup.BASE}/peliculas/",
+    ): Boolean {
         if (hasClearance()) return true
 
         val activity = context.findActivity()
@@ -74,7 +78,7 @@ internal object PeliCineHDVerificationDialog {
         }
 
         val cleared = withTimeoutOrNull(WAIT_LIMIT_MS) {
-            withContext(Dispatchers.Main) { showAndWait(activity, target) }
+            withContext(Dispatchers.Main) { showAndWait(activity, target, userAgent) }
         } ?: hasClearance()
         runCatching { CookieManager.getInstance().flush() }
         log(mapOf("result" to if (cleared) "ok" else "timeout", "url" to target, "clearance" to hasClearance()))
@@ -82,7 +86,7 @@ internal object PeliCineHDVerificationDialog {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun showAndWait(activity: Activity, target: String): Boolean =
+    private suspend fun showAndWait(activity: Activity, target: String, userAgent: String?): Boolean =
         suspendCancellableCoroutine { continuation ->
             val handler = Handler(Looper.getMainLooper())
             val finished = AtomicBoolean(false)
@@ -173,6 +177,10 @@ internal object PeliCineHDVerificationDialog {
                 val cm = CookieManager.getInstance()
                 cm.setAcceptCookie(true)
                 cm.setAcceptThirdPartyCookies(view, true)
+            }
+            if (!userAgent.isNullOrBlank()) {
+                // Mismo UA que usará OkHttp: Cloudflare liga `cf_clearance` al navegador que lo obtuvo.
+                view.settings.userAgentString = userAgent
             }
             view.settings.apply {
                 javaScriptEnabled = true

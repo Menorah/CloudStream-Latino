@@ -35,8 +35,12 @@ internal class SiteClient(
     preferAlternateBrowserInitially: Boolean = false,
     private val onBrowserModeSelected: ((useAlternate: Boolean) -> Unit)? = null,
     private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
-    /** Se invoca cuando el reto anti-bots no se resuelve solo: muestra la verificación al usuario. */
-    private val manualVerification: (suspend () -> Boolean)? = null,
+    /**
+     * Se invoca cuando el reto anti-bots no se resuelve solo: muestra la verificación al usuario.
+     * Recibe el User-Agent con el que se harán las peticiones HTTP, porque `cf_clearance` queda
+     * ligado al navegador que resolvió el reto.
+     */
+    private val manualVerification: (suspend (String) -> Boolean)? = null,
 ) {
     private enum class TransportMode {
         UNPROBED,
@@ -343,7 +347,7 @@ internal class SiteClient(
         return manualMutex.withLock {
             if (manualVerificationAttempted) return@withLock false
             manualVerificationAttempted = true
-            val solved = attemptResult { callback() }.getOrDefault(false)
+            val solved = attemptResult { callback(activeUserAgent) }.getOrDefault(false)
             if (solved) runCatching { cookies.flush() }
             solved
         }
@@ -459,7 +463,7 @@ internal class SiteClient(
         private fun needsBrowserFallback(response: SiteResponse): Boolean =
             response.code in listOf(403, 429, 503) || looksLikeChallenge(response.text)
 
-        fun create(context: Context, manualVerification: (suspend () -> Boolean)? = null): SiteClient {
+        fun create(context: Context, manualVerification: (suspend (String) -> Boolean)? = null): SiteClient {
             val appCtx = context.applicationContext
             val rawUa = runCatching { WebSettings.getDefaultUserAgent(appCtx) }
                 .getOrNull()

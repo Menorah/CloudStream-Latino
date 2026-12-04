@@ -795,7 +795,7 @@ class PeliCineHDMarkupTest {
         val client = SiteClient(
             http = transport,
             browser = transport,
-            manualVerification = { attempts += 1; true },
+            manualVerification = { _: String -> attempts += 1; true },
         )
         client.get(site("/peliculas/"))
         client.get(site("/series/"))
