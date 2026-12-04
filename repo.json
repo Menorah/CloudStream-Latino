@@ -1,7 +1,7 @@
 {
   "name": "Cloudy-Latino",
   "iconUrl": "https://github.com/Menorah/Cloudy-Latino/releases/download/cloudstream/repo-icon.png",
-  "description": "Extensiones en español latino para Cloudy y CloudStream",
+  "description": "Extensiones en español latino para CloudStream",
   "manifestVersion": 1,
   "pluginLists": [
     "https://github.com/Menorah/Cloudy-Latino/releases/download/cloudstream/plugins.json"
